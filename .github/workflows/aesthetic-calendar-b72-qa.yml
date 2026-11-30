@@ -2,7 +2,7 @@ name: A+ Esthetic B72 native release QA (no store upload)
 on:
   push:
     branches: [release/esthetic-calendar-b72-20261130]
-    paths: ['.github/workflows/aesthetic-calendar-b72-qa.yml']
+    paths: ['.github/workflows/aesthetic-calendar-b72-qa.yml', 'scripts/test_native_staff_controller.mjs', 'native/staff/**', 'www/mobile/native-workspace.mjs']
   workflow_dispatch:
 permissions:
   contents: read
