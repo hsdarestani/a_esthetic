@@ -16,11 +16,8 @@ struct StaffSimplyBookV3: View {
     @State private var showFilters = false
     @State private var showActions = false
     @State private var showViewModes = false
-    @State private var slideForward = true
     @State private var verticalOffset: CGFloat = 0
     @Namespace private var timelineVerticalSpace
-    @GestureState(resetTransaction: Transaction(animation: .easeOut(duration: 0.22))) private var liveSwipe: CGFloat = 0
-    @GestureState(resetTransaction: Transaction(animation: .easeOut(duration: 0.22))) private var stripSwipe: CGFloat = 0
 
     private let navy = Color(red: 32/255, green: 43/255, blue: 61/255)
     private let pink = Color(red: 249/255, green: 27/255, blue: 82/255)
@@ -39,24 +36,19 @@ struct StaffSimplyBookV3: View {
     private var hourCount: Int { max(1,lastHour-firstHour) }
     private var firstMinute: Int { firstHour*60 }
     private func navigate(_ action: String, forward: Bool) {
-        slideForward = forward
-        fire(action)
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { fire(action) }
     }
     private func navigateTo(_ day: String) {
         navigate("date:"+day, forward: day >= selectedDate)
     }
     private func swipeGesture(weekNavigation: Bool) -> some Gesture {
-        DragGesture(minimumDistance: 14, coordinateSpace: .global)
-            .updating(weekNavigation ? $stripSwipe : $liveSwipe) { drag, value, transaction in
-                transaction.animation = nil
-                if abs(drag.translation.width) > abs(drag.translation.height) * 1.25 {
-                    value = max(-220,min(220,drag.translation.width))
-                }
-            }
+        DragGesture(minimumDistance: 24, coordinateSpace: .global)
             .onEnded { drag in
                 let dx = drag.translation.width
                 let predicted = drag.predictedEndTranslation.width
-                guard (abs(dx)>65 || (abs(dx)>28 && abs(predicted)>110)), abs(dx)>abs(drag.translation.height)*1.4 else {
+                guard (abs(dx)>65 || (abs(dx)>28 && abs(predicted)>110)), abs(dx)>abs(drag.translation.height)*1.8 else {
                     return
                 }
                 let forward=dx < 0
@@ -112,45 +104,20 @@ struct StaffSimplyBookV3: View {
             VStack(spacing: 0) {
                 topBar
                 dateNavigator
-                ZStack {
-                    dateStrip
-                        .id(week.first ?? selectedDate)
-                        .transition(.asymmetric(
-                            insertion:.move(edge:slideForward ? .trailing : .leading),
-                            removal:.move(edge:slideForward ? .leading : .trailing)
-                        ))
-                        .offset(x:stripSwipe)
-                }
-                .clipped()
-                .animation(.easeOut(duration:0.30),value:week.first ?? selectedDate)
-                .animation(.easeInOut(duration:0.25),value:selectedDate)
+                dateStrip
+                    .transaction { $0.animation = nil; $0.disablesAnimations = true }
                 Rectangle().fill(rule).frame(height: 0.6)
-                ZStack {
+                // Keep the scroll view identity across day changes. The model
+                // replaces the date and events atomically, never cross-fades two days.
+                if mode == "day" {
+                    dayTimeline(availableWidth: geometry.size.width)
+                } else {
                     timeline(availableWidth: geometry.size.width)
-                        .id(selectedDate+"-"+mode)
-                        .onChange(of: selectedDate) { _ in verticalOffset = 0 }
-                        .onChange(of: mode) { _ in verticalOffset = 0 }
                 }
-                .clipped()
-                .animation(.easeOut(duration:0.30),value:selectedDate)
-                .animation(.easeOut(duration:0.30),value:mode)
-
+                actionFooter
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.white)
-            .overlay(alignment: .bottomTrailing) {
-                Button { showActions = true } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 26, weight: .medium))
-                        .foregroundStyle(.white)
-                        .frame(width: 54, height: 54)
-                        .background(blue, in: Circle())
-                        .shadow(color: .black.opacity(0.26), radius: 5, x: 0, y: 3)
-                }
-                .accessibilityLabel(t("Neuen Termin erstellen", "New booking"))
-                .padding(.trailing, 18)
-                .padding(.bottom, 22)
-            }
             .overlay(alignment: .bottomTrailing) {
                 if showActions {
                     Color.black.opacity(0.24).ignoresSafeArea().onTapGesture { showActions=false }
@@ -177,6 +144,24 @@ struct StaffSimplyBookV3: View {
             .sheet(isPresented: $showNavigation) { navigationSheet }
             .preferredColorScheme(.light)
         }
+    }
+
+    private var actionFooter: some View {
+        HStack {
+            Spacer()
+            Button { showActions = true } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 25, weight: .medium))
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background(blue, in: Circle())
+            }
+            .accessibilityLabel(t("Neuen Termin erstellen", "New booking"))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 5)
+        .background(.white)
+        .overlay(alignment: .top) { Rectangle().fill(rule).frame(height: 1) }
     }
 
     private func createAction(_ icon: String,_ title: String,_ detail: String,_ color: Color,_ id: String) -> some View {
@@ -245,7 +230,7 @@ struct StaffSimplyBookV3: View {
 
     private var dateStrip: some View {
         HStack(spacing: 0) {
-            ForEach(Array(week.enumerated()), id: \.offset) { _, day in
+            ForEach(week, id: \.self) { day in
                 let active = mode == "week" || day == selectedDate
                 Button {
                     if day != selectedDate { navigateTo(day) }
@@ -274,6 +259,42 @@ struct StaffSimplyBookV3: View {
         .padding(.bottom, 6)
         .background(.white)
         .simultaneousGesture(swipeGesture(weekNavigation:true))
+    }
+
+    // Daily view has exactly one native vertical scroll owner. The ruler and
+    // events are physical siblings in its content, so they cannot drift during
+    // scrolling, deceleration or bounce, and no preference callback is needed.
+    private func dayTimeline(availableWidth: CGFloat) -> some View {
+        let width = max(1, availableWidth - rulerWidth)
+        return VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                rulerFill.frame(width: rulerWidth, height: 39)
+                Text(formatDate(selectedDate, "EEEE, dd.MM.yyyy"))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(ink)
+                    .frame(width: width, height: 39)
+                    .accessibilityIdentifier("calendar-column-0")
+            }
+            .background(.white)
+            .accessibilityIdentifier("calendar-day-heading")
+            Rectangle().fill(rule).frame(height: 0.6)
+            ScrollView(.vertical, showsIndicators: true) {
+                HStack(alignment: .top, spacing: 0) {
+                    hourRuler
+                    if let column = columns.first {
+                        gridColumn(index: 0, column: column, width: width)
+                            .simultaneousGesture(swipeGesture(weekNavigation: false))
+                    } else {
+                        Color.white.frame(width: width, height: hourHeight * CGFloat(hourCount))
+                    }
+                }
+                .frame(height: hourHeight * CGFloat(hourCount), alignment: .top)
+                .transaction { $0.animation = nil; $0.disablesAnimations = true }
+            }
+            .accessibilityIdentifier("calendar-day-scroll")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(.white)
     }
 
     private func timeline(availableWidth: CGFloat) -> some View {
@@ -325,11 +346,7 @@ struct StaffSimplyBookV3: View {
                     .coordinateSpace(name: timelineVerticalSpace)
                 }
             }
-            .offset(x: mode == "day" ? liveSwipe : 0)
             .clipped()
-            // Weekly/provider views pan the grid; day view swipes change dates.
-            .simultaneousGesture(swipeGesture(weekNavigation:false),
-                                 including:mode == "day" ? .all : .none)
         }
         .onPreferenceChange(StaffCalendarVerticalOffset.self) { offset in
             var transaction = Transaction()
@@ -354,8 +371,8 @@ struct StaffSimplyBookV3: View {
         VStack(spacing: 0) {
             ForEach(firstHour..<lastHour, id: \.self) { hour in
                 Text(String(format: "%02d:00", hour))
-                    .font(.system(size: 10, weight: .regular))
-                    .foregroundStyle(ink.opacity(0.58))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(ink.opacity(0.83))
                     .frame(width: rulerWidth - 6, height: hourHeight, alignment: .topTrailing)
                     .padding(.trailing, 5)
                     .id("ruler-\(String(format: "%02d", hour))")
@@ -369,20 +386,18 @@ struct StaffSimplyBookV3: View {
     private func gridColumn(index: Int, column: [String: Any], width: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
             Color.white
-            ForEach(0..<hourCount, id: \.self) { hour in
-                Rectangle().fill(rule).frame(height: 0.7)
-                    .offset(y: CGFloat(hour) * hourHeight)
-                    .allowsHitTesting(false)
-            }
-            ForEach(0..<(hourCount*4), id: \.self) { quarter in
-                Rectangle().fill(rule.opacity(0.36)).frame(height: 0.4)
-                    .offset(y: CGFloat(quarter) * hourHeight / 4)
-                    .allowsHitTesting(false)
-            }
             ForEach(Array(bands.filter { number($0,"column") == index }.enumerated()), id: \.offset) { _, band in
                 Rectangle().fill(Color(red: 1, green: 0.98, blue: 0.92))
                     .frame(height: CGFloat(max(0, number(band,"upper") - number(band,"lower"))) * hourHeight / 60)
                     .offset(y: CGFloat(number(band,"lower")-firstMinute) * hourHeight / 60)
+                    .allowsHitTesting(false)
+            }
+            // Draw grid above availability bands so working hours never erase
+            // the 15-minute subdivisions.
+            ForEach(0..<(hourCount*4), id: \.self) { quarter in
+                Rectangle().fill(quarter % 4 == 0 ? ink.opacity(0.22) : ink.opacity(0.10))
+                    .frame(height: quarter % 4 == 0 ? 0.9 : 0.5)
+                    .offset(y: CGFloat(quarter) * hourHeight / 4)
                     .allowsHitTesting(false)
             }
             ForEach(0..<(hourCount*2), id: \.self) { slot in
@@ -396,6 +411,7 @@ struct StaffSimplyBookV3: View {
                 .buttonStyle(.plain)
                 .offset(y: CGFloat(slot) * hourHeight / 2)
                 .accessibilityLabel(t("Zeit", "Time") + " " + slotTime)
+                .accessibilityIdentifier("calendar-slot-\(index)-\(slotTime)")
             }
             ForEach(Array(events.filter { number($0,"column") == index }.enumerated()), id: \.offset) { _, event in
                 appointmentBlock(event, columnWidth: width)
@@ -414,6 +430,7 @@ struct StaffSimplyBookV3: View {
         let laneCount = max(number(event,"lanes"),1)
         let lane = number(event,"lane")
         let width = columnWidth / CGFloat(laneCount)
+        let inset: CGFloat = min(3, width / 4)
         let height = max(1, CGFloat(max(1,finish-start)) * hourHeight / 60)
         let kind = text(event,"kind")
         let isNote = kind == "note"
@@ -444,13 +461,14 @@ struct StaffSimplyBookV3: View {
             .foregroundStyle(isAppointment ? Color.white : ink)
             .padding(.horizontal, 4)
             .padding(.top, 2)
-            .frame(width: max(1,width-1), height: height, alignment: .topLeading)
+            .frame(width: max(1,width-2*inset), height: height, alignment: .topLeading)
             .background(isAppointment ? appointmentBlue : isNote ? Color(red: 1, green: 214.0/255, blue: 133.0/255) : kind == "block" ? Color(red: 227.0/255, green: 171.0/255, blue: 91.0/255) : amber)
-            .overlay(Rectangle().stroke(.white.opacity(0.55), lineWidth: 0.6))
+            .clipShape(RoundedRectangle(cornerRadius: 3))
+            .overlay(RoundedRectangle(cornerRadius: 3).stroke(.white.opacity(0.65), lineWidth: 0.6))
             .clipped()
         }
         .buttonStyle(.plain)
-        .offset(x: CGFloat(lane) * width, y: CGFloat(start-firstMinute) * hourHeight / 60)
+        .offset(x: CGFloat(lane) * width + inset, y: CGFloat(start-firstMinute) * hourHeight / 60)
         .accessibilityLabel(title+" "+time)
     }
 
