@@ -33,21 +33,29 @@ final class NativeCalendarSwipeUITest: XCTestCase {
         app.launch()
         let ruler = app.staticTexts["calendar-ruler-time-14"].firstMatch
         let slot = app.buttons["calendar-slot-0-14:00"].firstMatch
-        let heading = app.staticTexts["calendar-day-heading"].firstMatch
+        let headings = app.staticTexts.matching(identifier: "calendar-day-heading")
+        let heading = headings.firstMatch
         XCTAssertTrue(ruler.waitForExistence(timeout: 15))
         XCTAssertTrue(slot.exists)
         XCTAssertTrue(heading.waitForExistence(timeout: 8), "Pinned day heading must be exposed as a single date label")
-        let rulerY = ruler.frame.minY
+        XCTAssertEqual(headings.count, 1)
+        let rulerFrame = ruler.frame
         let slotY = slot.frame.minY
         let headingY = heading.frame.minY
-        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.075, dy: 0.70))
-        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.075, dy: 0.52))
-        start.press(forDuration: 0.25, thenDragTo: end)
-        let moved = NSPredicate { _, _ in ruler.exists && ruler.frame.minY < rulerY - 30 }
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: moved, object: nil)], timeout: 5), .completed)
-        XCTAssertTrue(slot.exists)
-        XCTAssertGreaterThan(abs(slot.frame.minY - slotY), 30, "Grid must actually scroll")
-        XCTAssertEqual(ruler.frame.minY - rulerY, slot.frame.minY - slotY, accuracy: 2, "Hour ruler and grid must move by the same amount")
+        // Drag through the blank ruler area below the 14:00 label.
+        let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+        let start = origin.withOffset(CGVector(dx: rulerFrame.midX, dy: rulerFrame.maxY + 10))
+        let end = start.withOffset(CGVector(dx: 0, dy: -130))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+
+        // Read frames after the gesture's idle wait. An outer XCTest waiter
+        // can time out and interrupt the simulator's accessibility lookup.
+        let rulerDelta = ruler.frame.minY - rulerFrame.minY
+        let slotDelta = slot.frame.minY - slotY
+        XCTAssertLessThan(rulerDelta, -30, "Hour ruler must actually scroll")
+        XCTAssertLessThan(slotDelta, -30, "Grid must actually scroll")
+        XCTAssertEqual(rulerDelta, slotDelta, accuracy: 2, "Hour ruler and grid must move by the same amount")
+        XCTAssertEqual(headings.count, 1)
         XCTAssertEqual(heading.frame.minY, headingY, accuracy: 1)
     }
 

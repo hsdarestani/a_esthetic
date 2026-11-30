@@ -280,6 +280,7 @@ struct StaffSimplyBookV3: View {
             ScrollView(.vertical, showsIndicators: true) {
                 HStack(alignment: .top, spacing: 0) {
                     hourRuler
+                        .contentShape(Rectangle())
                     if let column = columns.first {
                         gridColumn(index: 0, column: column, width: width)
                             .simultaneousGesture(swipeGesture(weekNavigation: false))
