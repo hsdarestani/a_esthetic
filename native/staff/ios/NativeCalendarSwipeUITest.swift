@@ -45,8 +45,8 @@ final class NativeCalendarSwipeUITest: XCTestCase {
         // Drag through the blank ruler area below the 14:00 label.
         let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
         let start = origin.withOffset(CGVector(dx: rulerFrame.midX, dy: rulerFrame.maxY + 10))
-        let end = start.withOffset(CGVector(dx: 0, dy: -130))
-        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+        let end = start.withOffset(CGVector(dx: 0, dy: -260))
+        start.press(forDuration: 0.15, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
 
         // Read frames after the gesture's idle wait. An outer XCTest waiter
         // can time out and interrupt the simulator's accessibility lookup.
