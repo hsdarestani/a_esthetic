@@ -273,10 +273,9 @@ struct StaffSimplyBookV3: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(ink)
                     .frame(width: width, height: 39)
-                    .accessibilityIdentifier("calendar-column-0")
+                    .accessibilityIdentifier("calendar-day-heading")
             }
             .background(.white)
-            .accessibilityIdentifier("calendar-day-heading")
             Rectangle().fill(rule).frame(height: 0.6)
             ScrollView(.vertical, showsIndicators: true) {
                 HStack(alignment: .top, spacing: 0) {

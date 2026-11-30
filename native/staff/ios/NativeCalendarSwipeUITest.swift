@@ -33,10 +33,10 @@ final class NativeCalendarSwipeUITest: XCTestCase {
         app.launch()
         let ruler = app.staticTexts["calendar-ruler-time-14"].firstMatch
         let slot = app.buttons["calendar-slot-0-14:00"].firstMatch
-        let heading = app.staticTexts["calendar-column-0"].firstMatch
+        let heading = app.staticTexts["calendar-day-heading"].firstMatch
         XCTAssertTrue(ruler.waitForExistence(timeout: 15))
         XCTAssertTrue(slot.exists)
-        XCTAssertTrue(heading.exists)
+        XCTAssertTrue(heading.waitForExistence(timeout: 8), "Pinned day heading must be exposed as a single date label")
         let rulerY = ruler.frame.minY
         let slotY = slot.frame.minY
         let headingY = heading.frame.minY
@@ -46,7 +46,8 @@ final class NativeCalendarSwipeUITest: XCTestCase {
         let moved = NSPredicate { _, _ in ruler.exists && ruler.frame.minY < rulerY - 30 }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: moved, object: nil)], timeout: 5), .completed)
         XCTAssertTrue(slot.exists)
-        XCTAssertEqual(ruler.frame.minY - rulerY, slot.frame.minY - slotY, accuracy: 2)
+        XCTAssertGreaterThan(abs(slot.frame.minY - slotY), 30, "Grid must actually scroll")
+        XCTAssertEqual(ruler.frame.minY - rulerY, slot.frame.minY - slotY, accuracy: 2, "Hour ruler and grid must move by the same amount")
         XCTAssertEqual(heading.frame.minY, headingY, accuracy: 1)
     }
 
