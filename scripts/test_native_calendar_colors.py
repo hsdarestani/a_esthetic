@@ -24,7 +24,15 @@ assert 'green: 214.0/255, blue: 133.0/255' in ios
 assert 'red: 227.0/255, green: 171.0/255, blue: 91.0/255' in ios
 assert 'fab.setBackground(oval(BLUE))' in android
 assert '.background(blue, in: Circle())' in ios
-# Source-level sticky-ruler regression guards; actual scrolling still requires UI QA.
+# Daily ruler and grid must share one physical vertical scroll owner.
+day_view = ios.split('private func dayTimeline(', 1)[1].split('private func timeline(', 1)[0]
+assert day_view.count('ScrollView(') == 1
+assert day_view.index('ScrollView(.vertical') < day_view.index('hourRuler') < day_view.index('gridColumn(')
+assert 'verticalOffset' not in day_view
+assert '.id(selectedDate+"-"+mode)' not in ios
+assert 'liveSwipe' not in ios and 'stripSwipe' not in ios
+assert 'actionFooter' in ios
+# Grouped views retain fixed-ruler regression guards; actual scrolling still requires UI QA.
 assert 'value: proxy.frame(in: .named(timelineVerticalSpace)).minY' in ios
 assert 'hourRuler.offset(y: verticalOffset)' in ios
 assert 'horizontalOffset' not in ios
