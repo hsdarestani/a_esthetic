@@ -183,7 +183,7 @@ await click('save-new',{...bookingFields,service_id:'2'});
 assert.match(current.message,/not assigned to this provider/);
 assert.equal(calendarCommands.length,beforeBooking);
 await click('save-new',{...bookingFields,start:'10:07'});
-assert.match(current.message,/15-minute increments/);
+assert.match(current.message,/15[- ]minute increments/);
 assert.equal(calendarCommands.length,beforeBooking);
 bookingFailure=true;
 await click('save-new',bookingFields);
