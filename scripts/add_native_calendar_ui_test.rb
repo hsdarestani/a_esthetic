@@ -23,6 +23,8 @@ swift = project.main_group.new_file(File.expand_path('native/staff/ios/NativeCal
 test.add_file_references([swift])
 fixture = project.main_group.new_file(File.expand_path('qa-fixtures/02b-calendar-week.json'))
 test.resources_build_phase.add_file_reference(fixture, true)
+day_fixture = project.main_group.new_file(File.expand_path('qa-fixtures/02-calendar.json'))
+test.resources_build_phase.add_file_reference(day_fixture, true)
 project.save
 scheme = Xcodeproj::XCScheme.new
 scheme.configure_with_targets(app, test)
