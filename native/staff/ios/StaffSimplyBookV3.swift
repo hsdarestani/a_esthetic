@@ -411,6 +411,7 @@ struct StaffSimplyBookV3: View {
                 .buttonStyle(.plain)
                 .offset(y: CGFloat(slot) * hourHeight / 2)
                 .accessibilityLabel(t("Zeit", "Time") + " " + slotTime)
+                .accessibilityIdentifier("calendar-slot-\(index)-\(slotTime)")
             }
             ForEach(Array(events.filter { number($0,"column") == index }.enumerated()), id: \.offset) { _, event in
                 appointmentBlock(event, columnWidth: width)
