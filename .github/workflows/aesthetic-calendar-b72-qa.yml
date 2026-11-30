@@ -21,7 +21,7 @@ jobs:
           python3 scripts/test_native_calendar_colors.py
           node --test scripts/test-mobile-lifecycle.js scripts/test-android-system-back.js
   ios:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
