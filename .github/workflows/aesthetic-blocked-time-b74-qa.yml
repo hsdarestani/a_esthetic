@@ -1,0 +1,116 @@
+name: A+ Esthetic B74 native release QA (no store upload)
+on:
+  push:
+    branches: [fix/staff-blocked-time-notice-20261201]
+    paths: ['.github/workflows/aesthetic-blocked-time-b74-qa.yml', 'scripts/test_native_staff_controller.mjs', 'native/staff/**', 'www/mobile/native-workspace.mjs']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --check www/mobile/native-workspace.mjs
+          node scripts/test_native_staff_controller.mjs
+          node scripts/test_native_calendar_layout.mjs
+          python3 scripts/test_native_calendar_colors.py
+          node --test scripts/test-mobile-lifecycle.js scripts/test-android-system-back.js
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare simulator and native calendar fixtures
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund
+          APLUS_NATIVE_QA_FIXTURES=qa-fixtures node scripts/test_native_staff_controller.mjs
+          npm pkg delete scripts.capacitor:sync:after
+          npx cap add ios
+          python3 scripts/configure_native_camera_permissions.py
+          python3 scripts/install_native_staff.py
+          ruby -e 'require "xcodeproj"' || gem install xcodeproj --no-document
+          ruby scripts/add_native_calendar_ui_test.rb
+      - name: Exercise daily ruler and grid scrolling
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for _,v in sorted(d.items(),reverse=True) for x in v if x["name"].startswith("iPhone")))')
+          if [[ -d ios/App/App.xcworkspace ]]; then app=(-workspace ios/App/App.xcworkspace); else app=(-project ios/App/App.xcodeproj); fi
+          xcodebuild -quiet "${app[@]}" -scheme NativeCalendarSwipeQA -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/calendar-ui" CODE_SIGNING_ALLOWED=NO ENABLE_DEBUG_DYLIB=NO IPHONEOS_DEPLOYMENT_TARGET=16.0 MARKETING_VERSION=1.0.67 CURRENT_PROJECT_VERSION=74 -resultBundlePath "$RUNNER_TEMP/calendar-day-scroll.xcresult" -only-testing:NativeCalendarUITests/NativeCalendarSwipeUITest/testDayScrollKeepsRulerAndGridTogether test
+      - name: Exercise weekly horizontal scroll using the same build
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for _,v in sorted(d.items(),reverse=True) for x in v if x["name"].startswith("iPhone")))')
+          if [[ -d ios/App/App.xcworkspace ]]; then app=(-workspace ios/App/App.xcworkspace); else app=(-project ios/App/App.xcodeproj); fi
+          xcodebuild -quiet "${app[@]}" -scheme NativeCalendarSwipeQA -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/calendar-ui" CODE_SIGNING_ALLOWED=NO ENABLE_DEBUG_DYLIB=NO IPHONEOS_DEPLOYMENT_TARGET=16.0 MARKETING_VERSION=1.0.67 CURRENT_PROJECT_VERSION=74 -resultBundlePath "$RUNNER_TEMP/calendar-week-swipe.xcresult" -only-testing:NativeCalendarUITests/NativeCalendarSwipeUITest/testWeekSwipeMovesColumnsButNotRuler test-without-building
+      - name: Compile Appetize simulator Build 74 only
+        run: |
+          set -euo pipefail
+          if [[ -d ios/App/App.xcworkspace ]]; then app=(-workspace ios/App/App.xcworkspace); else app=(-project ios/App/App.xcodeproj); fi
+          xcodebuild -quiet "${app[@]}" -scheme App -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/aesthetic-ios" ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO ENABLE_DEBUG_DYLIB=NO IPHONEOS_DEPLOYMENT_TARGET=16.0 MARKETING_VERSION=1.0.67 CURRENT_PROJECT_VERSION=74 build
+          mkdir -p artifacts
+          app_path="$RUNNER_TEMP/aesthetic-ios/Build/Products/Debug-iphonesimulator/App.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app_path/Info.plist")" = 74
+          cmp www/mobile/native-workspace.mjs "$app_path/public/mobile/native-workspace.mjs"
+          /usr/bin/ditto -c -k --keepParent "$app_path" artifacts/a-esthetic-ios-simulator-b74.zip
+      - name: Print structured XCTest results
+        if: always()
+        run: |
+          for result in "$RUNNER_TEMP"/calendar-*.xcresult; do
+            [[ -d "$result" ]] || continue
+            xcrun xcresulttool get test-results summary --path "$result" --format json || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b74-calendar-ui-result
+          path: ${{ runner.temp }}/calendar-*.xcresult
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a-esthetic-ios-1.0.67-build74-QA
+          path: artifacts/a-esthetic-ios-simulator-b74.zip
+          if-no-files-found: error
+  android:
+    needs: [verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      APP_VERSION_NAME: '1.0.67'
+      APP_BUILD_NUMBER: '74'
+      REQUIRE_ANDROID_SIGNING: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Compile Appetize debug APK only
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund
+          for attempt in 1 2 3; do
+            if bash scripts/build-android.sh; then break; fi
+            if [[ "$attempt" == 3 ]]; then exit 1; fi
+            sleep $((attempt * 30))
+          done
+          cmp www/mobile/native-workspace.mjs android/app/src/main/assets/public/mobile/native-workspace.mjs
+          (cd android && ./gradlew assembleDebug --no-daemon)
+          mkdir -p artifacts
+          cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/a-esthetic-b74-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a-esthetic-android-1.0.67-build74-QA
+          path: artifacts/a-esthetic-b74-debug.apk
+          if-no-files-found: error
