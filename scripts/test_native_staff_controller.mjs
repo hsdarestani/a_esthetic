@@ -23,7 +23,7 @@ let preview = async()=>{};
 const uploads=[];
 const contactActions=[], calendarCommands=[], copiedContacts=[], contactWrites=[];
 let contact={id:23,name:'Demo patient',email:'demo@example.test',phone:'069000000',contact_revision:'initial'};
-let externalUnavailable=false, conflict=false, bookingFailure=false;
+let externalUnavailable=false, conflict=false, bookingFailure=false, bookingBlocked=false, lastBookingNotice;
 let uploadFailures=0, patientRequests=0, loggedOut=0, sessionExpired=false;
 const checkpoints=new Map();
 const navigation={
@@ -41,7 +41,7 @@ globalThis.localStorage={getItem:key=>preferences[key]??null,setItem:(key,value)
 Object.defineProperty(globalThis,'navigator',{value:{language:'en'}});
 globalThis.Capacitor={Plugins:{NativeStaff:{
   async present({screen}){current=screen;},
-  async render({screen}){current=screen;if(screen.timeline)lastTimelineScreen=screen;},
+  async render({screen,bookingNotice}){current=screen;lastBookingNotice=bookingNotice;if(screen.timeline)lastTimelineScreen=screen;},
   async dismiss(){closed=true;},
   async pickPhoto(){return choose();},
   async pickPDF(){return choose();},
@@ -101,6 +101,7 @@ globalThis.fetch=async(url,opts)=>{
   else if(path.endsWith('/patient-account/23/')){if(accountMode==='fallback'||accountMode==='unlinked')return {ok:false,status:404};result={customer_id:accountMode==='null-verified'?null:25};}
   else if(path.endsWith('/customers/25/')){if(accountMode==='missing-detail')return {ok:false,status:404};result={customer:{id:25,name:'Demo patient',coins:240,credit_cents:1500},packages:[{id:1,name:'Synthetic package',remaining_sessions:2,expires_at:'2027-01-01',status:'active'}]};}
   else if(path.endsWith('/records/99/'))return new Response('%PDF-1.7 synthetic');
+  else if(path.endsWith('/appointment/')&&opts.body&&bookingBlocked)return {ok:false,status:409,json:async()=>({ok:false,error:'conflict',message:'Die gewählte Zeit ist gesperrt.'})};
   else if(path.endsWith('/appointment/')&&opts.body&&bookingFailure)return {ok:false,status:400,json:async()=>({ok:false,error:'invalid_request',message:'Patient, Behandlung oder Behandler ist nicht verfügbar.'})};
   else if(/\/(appointment|appointment-reminder|block|availability)\/$/.test(path)&&opts.body){calendarCommands.push({path,body:JSON.parse(opts.body)});result={ok:true,id:44};}
   else if(path.endsWith('/record-upload/')){
@@ -189,7 +190,18 @@ bookingFailure=true;
 await click('save-new',bookingFields);
 assert.match(current.message,/Patient, Behandlung oder Behandler ist nicht verfügbar.*HTTP 400/);
 bookingFailure=false;
+bookingBlocked=true;
+await click('save-new',{...bookingFields,start:'12:00'});
+assert.equal(current.bookingWarning,true);
+assert.equal(lastBookingNotice.title,'Time blocked');
+assert.match(current.message,/selected time is blocked.*not saved/i);
+assert.equal(current.fields.find(f=>f.id==='start').value,'12:00');
+assert.equal(current.fields.find(f=>f.id==='customer_id').value,'23');
+assert.equal(calendarCommands.length,beforeBooking);
+bookingBlocked=false;
 await click('save-new',bookingFields);
+assert.equal(lastBookingNotice,undefined);
+assert.notEqual(current.bookingWarning,true);
 assert.equal(calendarCommands.at(-1).body.date,'2026-11-23');
 assert.equal(calendarCommands.at(-1).body.start,'10:00');
 await click('calendar');
