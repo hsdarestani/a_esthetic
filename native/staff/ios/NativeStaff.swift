@@ -146,11 +146,14 @@ struct StaffNativeScreen: View {
                 Spacer(minLength:4)
                 if let primary, !booking { Button { action(text(primary,"id")) } label: { Text(text(primary,"label")).font(.system(size:15,weight:.bold)).padding(.horizontal,13).frame(minHeight:48) } }
             }.foregroundColor(.white).padding(.horizontal,5).background(sbNavy)
+            if booking, state.screen["bookingWarning"] as? Bool == true {
+                StaffWordText(text(state.screen,"message")).font(.footnote.weight(.semibold)).foregroundColor(Color(red:0.63,green:0.11,blue:0.16)).padding(16).frame(maxWidth:.infinity,alignment:.leading).background(Color(red:1,green:0.92,blue:0.93))
+            }
             ScrollView {
                 VStack(alignment:.leading,spacing:0) {
                     Text(booking ? t("Buchungsinformationen","Booking info") : type == "availability" ? t("Arbeitszeiten","Working hours") : t("Details","Details"))
                         .font(.system(size:17)).foregroundColor(sbNavy).padding(.horizontal,19).frame(maxWidth:.infinity,minHeight:54,alignment:.leading).background(sbSection)
-                    if !text(state.screen,"message").isEmpty { StaffWordText(text(state.screen,"message")).font(.footnote).foregroundColor(sbNavy).padding(16).frame(maxWidth:.infinity,alignment:.leading).background(sbSection) }
+                    if !text(state.screen,"message").isEmpty && state.screen["bookingWarning"] as? Bool != true { StaffWordText(text(state.screen,"message")).font(.footnote).foregroundColor(sbNavy).padding(16).frame(maxWidth:.infinity,alignment:.leading).background(sbSection) }
                     sbFormFields(type)
                     ForEach(Array(items("rows").enumerated()),id:\.offset) { _, item in
                         StaffWordText(text(item,"label") + "  " + text(item,"detail")).font(.subheadline).padding(16).frame(maxWidth:.infinity,alignment:.leading)
@@ -811,7 +814,16 @@ public final class NativeStaffPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
             guard let screen = call.getObject("screen"), let state = self.state else {
                 call.reject("Native screen not active"); return
             }
-            state.replace(screen); call.resolve()
+            state.replace(screen)
+            if let notice = call.getObject("bookingNotice"), let host = self.availableHost() {
+                let alert = UIAlertController(title: notice["title"] as? String, message: notice["message"] as? String, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: notice["button"] as? String ?? "OK", style: .default) { [weak self, weak alert] _ in
+                    guard let self, let alert else { return }
+                    self.finishModal(alert) {}
+                })
+                self.showModal(alert, on: host)
+            }
+            call.resolve()
         }
     }
     private func availableHost() -> UIViewController? {

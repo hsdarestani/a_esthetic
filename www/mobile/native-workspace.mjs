@@ -128,15 +128,19 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
     });
     if(!response.ok){
       let message=tr('Vorgang konnte nicht abgeschlossen werden.','Unable to complete request.')+' (HTTP '+response.status+')';
+      let blockedBooking=false;
       // Book already returns staff-safe validation messages. Preserve them for booking actions.
       if(path==='book/appointment/' && [400,409].includes(response.status)){
         try {
           const failure=await response.json();
-          if(typeof failure?.message==='string' && failure.message.trim())
+          if(typeof failure?.message==='string' && failure.message.trim()) {
             message=failure.message.trim().slice(0,500)+' (HTTP '+response.status+')';
+            blockedBooking=Boolean(data && ['create','update'].includes(data.operation) &&
+              (failure.error==='blocked_time' || /\bgesperrt\b|\bblocked\b/i.test(failure.message)));
+          }
         } catch(_) { /* retain the generic status if the response is not JSON */ }
       }
-      const err=new Error(message);err.status=response.status;throw err;
+      const err=new Error(message);err.status=response.status;err.blockedBooking=blockedBooking;throw err;
     }
     return response.json();
   }
@@ -1296,8 +1300,12 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
       ({patient,appointment,currentBlock,currentService,selectedRecord,currentPatientAccount}=origin.models);
       calendarScreen=origin.calendarScreen;
       location=origin.location;
-      current={...origin.screen,message:err.message||tr('Bitte erneut versuchen.','Please try again.')};
-      await plugin.render({screen:current,calendar:calendarScreen});
+      const blockedBooking=Boolean(err.blockedBooking && ['save-new','save-edit'].includes(id));
+      const message=blockedBooking
+        ? tr('Der gewählte Zeitraum ist gesperrt. Bitte wählen Sie eine andere Uhrzeit. Der Termin wurde nicht gespeichert.','The selected time is blocked. Please choose another time. The appointment was not saved.')
+        : (err.message||tr('Bitte erneut versuchen.','Please try again.'));
+      current={...origin.screen,message,bookingWarning:blockedBooking};
+      await plugin.render({screen:current,calendar:calendarScreen,...(blockedBooking?{bookingNotice:{title:tr('Zeitraum gesperrt','Time blocked'),message,button:'OK'}}:{})});
     } finally {
       transition=previousTransition;
       busy=wasBusy;

@@ -367,7 +367,7 @@ public final class NativeStaffPlugin extends Plugin {
         if(primary!=null&&!booking){TextView save=text(primary.optString("label"),15,Color.WHITE,true);save.setGravity(Gravity.CENTER);save.setPadding(dp(14),0,dp(14),0);save.setOnClickListener(v->action(primaryId));header.addView(save,new LinearLayout.LayoutParams(-2,dp(56)));}add(root,header,0);
         ScrollView scroll=new ScrollView(getContext());LinearLayout body=column();scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         String section=booking?(english?"Booking info":"Buchungsinformationen"):type.equals("availability")?(english?"Working hours":"Arbeitszeiten"):"Details";sbSection(body,section);
-        if(!s.optString("message").isEmpty()){TextView msg=text(s.optString("message"),14,NAVY,false);msg.setPadding(dp(19),dp(12),dp(19),dp(12));msg.setBackgroundColor(SB_SECTION);add(body,msg,0);}
+        if(!s.optString("message").isEmpty()){boolean warning=s.optBoolean("bookingWarning");TextView msg=text(s.optString("message"),14,warning?Color.rgb(160,28,40):NAVY,warning);msg.setPadding(dp(19),dp(12),dp(19),dp(12));msg.setBackgroundColor(warning?Color.rgb(255,235,238):SB_SECTION);if(warning){root.addView(msg,1);}else add(body,msg,0);}
         JSONArray fields=list(s,"fields");Runnable[] reopen={null};
         if(block){sbDatePair(body,fields,"start",english?"Start date and time":"Startdatum und Uhrzeit",false);sbDatePair(body,fields,"end",english?"End date and time":"Enddatum und Uhrzeit",true);
             LinearLayout lock=row();lock.setPadding(dp(19),dp(11),dp(19),dp(11));lock.addView(text("♙",21,NAVY,false),new LinearLayout.LayoutParams(dp(28),dp(36)));LinearLayout copy=column();copy.setPadding(dp(14),0,0,0);boolean blocked="block".equals(sbFind(fields,"kind").optString("value"));choices.put("kind",blocked?"block":"note");TextView state=text(blocked?(english?"Time is blocked":"Zeitraum ist geblockt"):(english?"Time is not blocked":"Zeitraum ist nicht geblockt"),16,NAVY,true);add(copy,state,4);add(copy,text(english?"Off: note only, no blocking":"Aus: nur Notiz, keine Sperre",13,MUTED,false),0);lock.addView(copy,new LinearLayout.LayoutParams(0,-2,1));Switch toggle=new Switch(getContext());toggle.setChecked(blocked);toggle.setContentDescription(english?"Time is blocked":"Zeitraum ist geblockt");toggle.setOnCheckedChangeListener((b,on)->{choices.put("kind",on?"block":"note");state.setText(on?(english?"Time is blocked":"Zeitraum ist geblockt"):(english?"Time is not blocked":"Zeitraum ist nicht geblockt"));});lock.addView(toggle);add(body,lock,0);sbSection(body,english?"Apply note to":"Anwendung der Notiz");
@@ -794,6 +794,12 @@ public final class NativeStaffPlugin extends Plugin {
             if(calendar!=null)calendarScreen=calendar;
             draw(screen);
             restoreScroll(screen);
+            JSONObject notice=call.getObject("bookingNotice");
+            if(notice!=null){
+                AlertDialog warning=new AlertDialog.Builder(getActivity()).setTitle(notice.optString("title")).setMessage(notice.optString("message")).setPositiveButton(notice.optString("button","OK"),null).create();
+                track(warning,popup->{});
+                warning.show();
+            }
             call.resolve();
         });
     }
