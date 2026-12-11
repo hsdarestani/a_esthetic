@@ -1,0 +1,38 @@
+name: Install age backup prerequisite only
+on:
+  push:
+    branches: [ops/smarbiz-priority-backup-audit-20261211]
+    paths: [.github/workflows/ops-smarbiz-backup-age.yml]
+permissions:
+  contents: read
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Install single package without upgrades or timer
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          port: ${{ secrets.SERVER_PORT }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          timeout: 20s
+          command_timeout: 2m
+          script: |
+            set -eu
+            test "$(id -u)" = 0
+            test -f /opt/smarbiz-backup/agent.py
+            if command -v age >/dev/null && command -v age-keygen >/dev/null; then
+              age --version
+              echo AGE_READY
+              exit 0
+            fi
+            command -v apt-get >/dev/null || { echo PACKAGE_MANAGER_NOT_SUPPORTED; exit 1; }
+            export LC_ALL=C DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+            plan=$(apt-get -s install --no-install-recommends --no-upgrade age)
+            printf '%s\n' "$plan" | awk '/^Remv / {bad=1} /^Inst / {if ($2!="age" || $3 ~ /^\[/) bad=1} END {exit bad+0}' || { echo UNSAFE_PACKAGE_PLAN; exit 1; }
+            apt-get -y install --no-install-recommends --no-upgrade age
+            age --version
+            command -v age-keygen >/dev/null
+            echo AGE_READY_NO_TIMER_ENABLED
