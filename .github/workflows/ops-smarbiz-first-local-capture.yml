@@ -1,0 +1,31 @@
+name: Smarbiz first local capture or metadata audit
+on:
+  push:
+    branches: [ops/smarbiz-priority-backup-audit-20261211]
+    paths: [.github/workflows/ops-smarbiz-first-local-capture.yml]
+permissions:
+  contents: read
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Perform one-time local capture or read-only metadata audit
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          port: ${{ secrets.SERVER_PORT }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          timeout: 20s
+          command_timeout: 2m
+          script: |
+            set -eu
+            test "$(id -u)" = 0
+            echo ESTHETIC_DATABASE_METADATA_BEGIN
+            runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -At -d postgres -c "SELECT datname,pg_database_size(datname) FROM pg_database WHERE datallowconn AND NOT datistemplate AND datname <> 'postgres' ORDER BY datname"
+            for service in a-esthetic-mobile.service aesthetic-book.service aesthetic-native-app-daf287f613.service aesthetic-native-book-daf287f613.service; do
+              systemctl show "$service" --property=Id,ActiveState,WorkingDirectory,FragmentPath --no-pager
+            done
+            echo ESTHETIC_DATABASE_METADATA_END
+            echo NO_DATABASE_ROWS_READ_NO_UPLOAD
