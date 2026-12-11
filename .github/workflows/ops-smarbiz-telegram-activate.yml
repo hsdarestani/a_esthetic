@@ -90,7 +90,7 @@ jobs:
                 credentials = json.load(file)
             if (
                 hashlib.sha256(config["recipient"].encode()).hexdigest() != "13c9becf4071784c5f123eae30434768cb3d0330387080419d0bdefb8e26002d"
-                or "esthetic-book-production" not in {target["name"] for target in config["targets"]}
+                or not {"esthetic-book-production", "esthetic-mobile-sqlite-candidate"}.issubset({target["name"] for target in config["targets"]})
                 or config["spool"] != "/var/lib/smarbiz-backup"
                 or not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", credentials["token"])
                 or not re.fullmatch(r"-100[0-9]+", credentials["chat_id"])
@@ -184,19 +184,18 @@ jobs:
                 with (SPOOL / ".telegram-ops.lock").open("a") as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     scope_file = receipts / "scope.json"
-                    if scope_file.exists():
-                        scope = read_private(scope_file)
-                        if set(scope["start"]) != set(targets) or scope["chat_id"] != chat:
-                            raise ValueError("delivery enrollment differs from stored scope")
-                    else:
-                        start = {}
-                        for target in targets:
-                            latest = max(archived(target), default=None)
-                            if latest is None or not fresh(latest[0]):
-                                raise ValueError("no fresh encrypted archive to enroll")
-                            pq_archive(latest[1])
-                            start[target] = latest[0]
-                        scope = {"chat_id": chat, "start": start}
+                    scope = read_private(scope_file) if scope_file.exists() else {"chat_id": chat, "start": {}}
+                    enrolled = scope["start"]
+                    if not set(enrolled).issubset(targets) or scope["chat_id"] != chat:
+                        raise ValueError("delivery enrollment differs from stored scope")
+                    new_targets = [target for target in targets if target not in enrolled]
+                    for target in new_targets:
+                        latest = max(archived(target), default=None)
+                        if latest is None or not fresh(latest[0]):
+                            raise ValueError("no fresh encrypted archive to enroll")
+                        pq_archive(latest[1])
+                        enrolled[target] = latest[0]
+                    if new_targets:
                         atomic_json(scope_file, scope)
                     for target in targets:
                         for timestamp, archive in archived(target):
@@ -219,7 +218,7 @@ jobs:
                 receipts = SPOOL / "telegram-receipts"
                 private(receipts, directory=True)
                 scope = read_private(receipts / "scope.json")
-                if set(scope["start"]) != set(targets):
+                if not set(targets).issubset(scope["start"]):
                     raise ValueError("missing delivery enrollment")
                 verified = 0
                 for target in targets:
@@ -303,7 +302,7 @@ jobs:
             Type=oneshot
             User=root
             UMask=0077
-            ExecStart=/usr/bin/python3 /opt/smarbiz-backup/telegram_ops.py deliver Esthetic esthetic-book-production
+            ExecStart=/usr/bin/python3 /opt/smarbiz-backup/telegram_ops.py deliver Esthetic esthetic-book-production esthetic-mobile-sqlite-candidate
             PrivateTmp=true
             NoNewPrivileges=true
             ProtectSystem=strict
@@ -320,7 +319,7 @@ jobs:
             Type=oneshot
             User=root
             UMask=0077
-            ExecStart=/usr/bin/python3 /opt/smarbiz-backup/telegram_ops.py alert Esthetic esthetic-book-production
+            ExecStart=/usr/bin/python3 /opt/smarbiz-backup/telegram_ops.py alert Esthetic esthetic-book-production esthetic-mobile-sqlite-candidate
             PrivateTmp=true
             NoNewPrivileges=true
             ProtectSystem=strict
@@ -356,7 +355,7 @@ jobs:
             done
             systemctl daemon-reload
             systemctl start smarbiz-telegram-delivery.service
-            /usr/bin/python3 "$stage/telegram_ops.py" status Esthetic esthetic-book-production
+            /usr/bin/python3 "$stage/telegram_ops.py" status Esthetic esthetic-book-production esthetic-mobile-sqlite-candidate
             
             dropin=/etc/systemd/system/smarbiz-local-capture.service.d
             test ! -L "$dropin"
