@@ -1,0 +1,55 @@
+name: Verify Esthetic mobile database scope without reading records
+on:
+  push:
+    branches: [ops/smarbiz-priority-backup-audit-20261211]
+    paths: [.github/workflows/ops-smarbiz-esthetic-data-scope.yml]
+permissions: {}
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Identify the active Esthetic mobile database engine without opening a connection
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          port: ${{ secrets.SERVER_PORT }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          timeout: 20s
+          command_timeout: 2m
+          script: |
+            set -eu
+            set -a
+            . /opt/a-esthetic-mobile/mobile.env
+            set +a
+            cd /opt/a-esthetic-mobile
+            systemctl is-active --quiet a-esthetic-mobile.service
+            if ! /opt/a-esthetic-mobile/venv/bin/python - 2>/dev/null <<'PY'
+            import ast
+            import os
+            from pathlib import Path
+            from django.conf import settings
+            
+            if not os.environ.get("DJANGO_SETTINGS_MODULE"):
+                tree = ast.parse(Path("manage.py").read_text())
+                for node in ast.walk(tree):
+                    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                            and node.func.attr == "setdefault" and len(node.args) == 2
+                            and isinstance(node.args[0], ast.Constant)
+                            and node.args[0].value == "DJANGO_SETTINGS_MODULE"
+                            and isinstance(node.args[1], ast.Constant)):
+                        os.environ["DJANGO_SETTINGS_MODULE"] = node.args[1].value
+                        break
+            db = settings.DATABASES["default"]
+            engine = str(db["ENGINE"]).split(".")[-1]
+            if engine not in {"sqlite3", "postgresql", "postgresql_psycopg2", "mysql", "oracle"}:
+                engine = "other"
+            candidate = engine == "sqlite3" and Path(db["NAME"]).resolve() == Path("/opt/a-esthetic-mobile/db.sqlite3").resolve()
+            print("ESTHETIC_MOBILE_DATABASE_ENGINE=" + engine)
+            print("ESTHETIC_MOBILE_CONFIG_MATCHES_STAGED_SQLITE=" + str(candidate).lower())
+            PY
+            then
+              echo 'Could not verify the mobile database configuration through its existing settings'
+              exit 1
+            fi
