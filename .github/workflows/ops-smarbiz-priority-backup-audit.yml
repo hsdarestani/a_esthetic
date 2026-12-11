@@ -14,9 +14,10 @@ jobs:
       - name: Read-only host inventory using established SSH access
         uses: appleboy/ssh-action@v1.2.0
         with:
-          host: ${{ secrets.HOST }}
-          username: root
-          password: ${{ secrets.PASS }}
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          port: ${{ secrets.SERVER_PORT }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
           timeout: 20s
           command_timeout: 2m
           script: |
@@ -28,7 +29,7 @@ jobs:
             echo CONTAINERS
             docker ps --format '{{.Names}} {{.Image}}' 2>/dev/null || true
             echo PROJECT_DIRECTORIES
-            for dir in /opt/aplussolution /opt/aesthetic-book /opt/a_esthetic /opt/a-esthetic /opt/classypilates /srv/aesthetic; do
+            for dir in /opt/aplussolution /opt/aesthetic-book /opt/a-esthetic-mobile /opt/a-esthetic-api /opt/a_esthetic /opt/a-esthetic /opt/classypilates /srv/aesthetic; do
               if [ -d "$dir" ]; then
                 printf '%s present\n' "$dir"
                 find "$dir" -maxdepth 3 -xdev -type f \( -name '*.sqlite3' -o -name '*.sqlite' -o -name '*.db' \) -not -path '*/venv/*' -not -path '*/.venv/*' -printf '%p %s bytes\n' | head -n 25 || true
