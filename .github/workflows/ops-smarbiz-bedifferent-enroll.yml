@@ -1,0 +1,95 @@
+name: Enroll Be Different in shared encrypted backup delivery
+on:
+  push:
+    branches: [ops/smarbiz-publisher-bedifferent-wave]
+    paths: [.github/workflows/ops-smarbiz-bedifferent-enroll.yml]
+permissions:
+  contents: read
+jobs:
+  activate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Add only the Be Different backup target and verify its Telegram receipt
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          port: ${{ secrets.SERVER_PORT }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          timeout: 20s
+          command_timeout: 9m
+          script: |
+            set -eu
+            umask 077
+            stage=/opt/smarbiz-backup
+            spool=/var/lib/smarbiz-backup
+            test "$(id -u)" = 0
+            for dir in "$stage" "$spool"; do
+              test -d "$dir" && test ! -L "$dir"
+              test "$(stat -c '%u:%a' "$dir")" = 0:700
+            done
+            exec 8>"$stage/.telegram-activate.lock"
+            flock -n 8
+            systemctl is-active --quiet bedifferent-temp.service
+            systemctl is-active --quiet smarbiz-local-capture.timer
+            systemctl is-enabled --quiet smarbiz-local-capture.timer
+            test "$(systemctl show -p ActiveState --value smarbiz-local-capture.service)" = inactive
+            test "$(systemctl show -p ActiveState --value smarbiz-telegram-delivery.service)" = inactive
+            test -f "$stage/telegram.json" && test ! -L "$stage/telegram.json"
+            used=$(du -sk "$spool" | awk '{print $1}')
+            free=$(df -Pk "$spool" | awk 'END {print $4}')
+            test "$used" -lt 2097152 && test "$free" -ge 10485760
+            
+            work=$(mktemp -d "$stage/.bedifferent-enroll.XXXXXXXX")
+            trap 'rm -rf "$work"' EXIT
+            python3 - "$work" <<'PY'
+            from pathlib import Path
+            import json
+            import subprocess
+            import sys
+            from urllib.parse import unquote, urlsplit
+            
+            stage = Path("/opt/smarbiz-backup")
+            path = stage / "config.json"
+            assert not path.is_symlink() and path.stat().st_uid == 0 and path.stat().st_mode & 0o077 == 0
+            pid = int(subprocess.check_output(["systemctl", "show", "-p", "MainPID", "--value", "bedifferent-temp.service"], text=True))
+            assert pid > 1
+            with (Path("/proc") / str(pid) / "environ").open("rb") as process:
+                entry = next(item for item in process.read().split(b"\0") if item.startswith(b"DATABASE_URL="))
+            url = urlsplit(entry.split(b"=", 1)[1].decode())
+            assert url.scheme in {"postgres", "postgresql"} and url.hostname in {"localhost", "127.0.0.1", "::1"}
+            assert unquote(url.path) == "/bedifferent_temp" and url.port in {None, 5432}
+            config = json.loads(path.read_text())
+            assert config["spool"] == "/var/lib/smarbiz-backup"
+            assert config["recipient"].startswith("age1pq1")
+            old = config["targets"]
+            target = {"name": "bedifferent-production", "engine": "postgresql_local_peer", "database": "bedifferent_temp"}
+            current = [t for t in old if t["name"] != target["name"]]
+            assert [t["name"] for t in current] == ["esthetic-book-production", "esthetic-mobile-sqlite-candidate"]
+            assert len(old) == len(current) or old == current + [target]
+            work = Path(sys.argv[1])
+            (work / "capture-one.json").write_text(json.dumps({**config, "targets": [target]}) + "\n")
+            (work / "config-next.json").write_text(json.dumps({**config, "targets": current + [target]}, indent=2) + "\n")
+            PY
+            
+            nice -n 10 ionice -c2 -n7 /usr/bin/python3 "$stage/agent-pq.py" --config "$work/capture-one.json"
+            dropin=/etc/systemd/system/smarbiz-telegram-delivery.service.d
+            test ! -L "$dropin"
+            install -d -m 0755 "$dropin"
+            cat > "$work/90-bedifferent.conf" <<'UNIT'
+            [Service]
+            ExecStart=
+            ExecStart=/usr/bin/python3 /opt/smarbiz-backup/telegram_ops.py deliver Esthetic esthetic-book-production esthetic-mobile-sqlite-candidate bedifferent-production
+            UNIT
+            dropin_tmp=$(mktemp "$dropin/.bedifferent.XXXXXXXX")
+            install -m 0644 "$work/90-bedifferent.conf" "$dropin_tmp"
+            mv -T "$dropin_tmp" "$dropin/90-bedifferent.conf"
+            systemd-analyze verify /etc/systemd/system/smarbiz-telegram-delivery.service
+            mv -T "$work/config-next.json" "$stage/config.json"
+            systemctl daemon-reload
+            systemctl start smarbiz-telegram-delivery.service
+            /usr/bin/python3 "$stage/telegram_ops.py" status Be-Different bedifferent-production
+            systemctl is-active --quiet smarbiz-local-capture.timer
+            systemctl show -p ExecStart --value smarbiz-telegram-delivery.service | grep -q 'bedifferent-production'
+            echo BEDIFFERENT_FIRST_RECEIPT_AND_SHARED_FOUR_HOUR_TARGET_CONFIRMED
