@@ -1,0 +1,53 @@
+name: Verify Smarbiz backup production scope
+on:
+  push:
+    branches: [ops/smarbiz-publisher-bedifferent-wave]
+    paths: [.github/workflows/ops-smarbiz-wave-scope.yml]
+permissions:
+  contents: read
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify the active Be Different runtime database
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          port: ${{ secrets.SERVER_PORT }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          timeout: 20s
+          command_timeout: 2m
+          script: |
+            set -eu
+            systemctl is-active --quiet bedifferent-temp.service
+            systemctl is-active --quiet postgresql.service
+            systemctl is-active --quiet smarbiz-local-capture.timer
+            test -L /opt/bedifferent-temp/current
+            python3 - <<'PY'
+            from pathlib import Path
+            import subprocess
+            from urllib.parse import unquote, urlsplit
+            
+            service = "bedifferent-temp.service"
+            pid = int(subprocess.check_output(["systemctl", "show", "-p", "MainPID", "--value", service], text=True))
+            if pid <= 1:
+                raise SystemExit("Active Be Different application process required")
+            env = {}
+            for item in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"):
+                key, _, value = item.partition(b"=")
+                if key in {b"DATABASE_URL", b"DIRECT_URL"} and value:
+                    env[key] = value.decode()
+            if b"DATABASE_URL" not in env:
+                raise SystemExit("No database URL in active application environment")
+            for value in env.values():
+                url = urlsplit(value)
+                if url.scheme not in {"postgres", "postgresql"} or url.hostname not in {"localhost", "127.0.0.1", "::1"} or unquote(url.path) != "/bedifferent_temp" or url.port not in {None, 5432}:
+                    raise SystemExit("Runtime database does not match scoped local target")
+            print("BEDIFFERENT_LIVE_PROCESS_DATABASE=bedifferent_temp")
+            PY
+            test "$(runuser -u postgres -- psql --no-password -XAt -d bedifferent_temp -c "SELECT current_database() || ':' || (EXISTS (SELECT 1 FROM pg_catalog.pg_tables WHERE schemaname = 'public' AND tablename = '_prisma_migrations'))::text")" = 'bedifferent_temp:true'
+            echo BEDIFFERENT_POSTGRESQL_SCHEMA_CONFIRMED
+      - name: Verify the public Be Different readiness route
+        run: curl -fsS --max-time 20 https://bedifferent.smarbiz.sbs/api/ready | python3 -c 'import json,sys; assert json.load(sys.stdin)["ok"] is True'
