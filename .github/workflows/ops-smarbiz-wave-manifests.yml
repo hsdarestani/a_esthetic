@@ -1,0 +1,50 @@
+name: Verify first Telegram receipts and checksum manifests
+on:
+  push:
+    branches: [ops/smarbiz-publisher-bedifferent-wave]
+    paths: [.github/workflows/ops-smarbiz-wave-manifests.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Recompute Be Different archive checksum and verify recorded message receipts
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          port: ${{ secrets.SERVER_PORT }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          timeout: 20s
+          command_timeout: 2m
+          script: |
+            set -eu
+            /usr/bin/python3 - bedifferent-production <<'PY'
+            import json
+            import sys
+            sys.path.insert(0, "/opt/smarbiz-backup")
+            import telegram_ops as ops
+            from telegram_delivery import deliver_archive
+            
+            def forbid_upload(*args):
+                raise RuntimeError("Read-only verification must never send a Telegram message")
+            
+            receipts = ops.SPOOL / "telegram-receipts"
+            scope = ops.read_private(receipts / "scope.json")
+            for target in sys.argv[1:]:
+                archive = next(f for stamp, f in ops.archived(target) if stamp == scope["start"][target])
+                ops.pq_archive(archive)
+                state = ops.read_private(receipts / (archive.name + ".json"))
+                assert state["complete"] is True
+                assert all(part["message_id"] > 0 for part in state["parts"])
+                assert state["manifest_receipt"]["message_id"] > 0
+                deliver_archive(archive, receipts, None, scope["chat_id"], sender=forbid_upload)
+                manifest = {"filename": archive.name, "sha256": state["sha256"], "size": state["size"],
+                            "parts": state["parts"],
+                            "restore": "Download all parts in order; concatenate binary parts if split; verify SHA-256; decrypt using offline age identity."}
+                expected = len((json.dumps(manifest, indent=2) + "\n").encode())
+                assert state["manifest_receipt"]["size"] == expected
+                print(f"FIRST_TELEGRAM_RECEIPT_AND_CHECKSUM_MANIFEST_VERIFIED={target}")
+            PY
