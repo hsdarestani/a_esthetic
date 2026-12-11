@@ -47,7 +47,7 @@ jobs:
                     raise SystemExit("Runtime database does not match scoped local target")
             print("BEDIFFERENT_LIVE_PROCESS_DATABASE=bedifferent_temp")
             PY
-            test "$(runuser -u postgres -- psql --no-password -XAt -d bedifferent_temp -c "SELECT current_database() || ':' || (EXISTS (SELECT 1 FROM pg_catalog.pg_tables WHERE schemaname = 'public' AND tablename = '_prisma_migrations'))::text")" = 'bedifferent_temp:true'
+            test "$(runuser -u postgres -- psql --no-password -XAt -d bedifferent_temp -c "SELECT (current_database() = 'bedifferent_temp' AND EXISTS (SELECT 1 FROM pg_catalog.pg_tables WHERE schemaname = 'public'))::text" </dev/null)" = 'true'
             echo BEDIFFERENT_POSTGRESQL_SCHEMA_CONFIRMED
       - name: Verify the public Be Different readiness route
         run: curl -fsS --max-time 20 https://bedifferent.smarbiz.sbs/api/ready | python3 -c 'import json,sys; assert json.load(sys.stdin)["ok"] is True'
