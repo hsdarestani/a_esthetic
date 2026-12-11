@@ -31,7 +31,7 @@ jobs:
             systemctl show -p OnSuccess --value smarbiz-local-capture.service | tr ' ' '\n' | grep -Fxq smarbiz-telegram-delivery.service
             systemctl show -p OnFailure --value smarbiz-local-capture.service | tr ' ' '\n' | grep -Fxq smarbiz-telegram-failure.service
             systemctl show -p OnFailure --value smarbiz-telegram-delivery.service | tr ' ' '\n' | grep -Fxq smarbiz-telegram-failure.service
-            exec /usr/bin/python3 /opt/smarbiz-backup/telegram_ops.py status Esthetic esthetic-book-production
+            exec /usr/bin/python3 /opt/smarbiz-backup/telegram_ops.py status Esthetic esthetic-book-production esthetic-mobile-sqlite-candidate
       - name: Notify from GitHub if a backup is missing or the host is unreachable
         if: failure()
         env:
