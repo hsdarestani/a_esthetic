@@ -61,6 +61,7 @@ jobs:
           for result in "$RUNNER_TEMP"/calendar-*.xcresult; do
             [[ -d "$result" ]] || continue
             xcrun xcresulttool get test-results summary --path "$result" --format json || true
+            xcrun xcresulttool get test-results tests --path "$result" --format json || true
           done
       - uses: actions/upload-artifact@v4
         if: always()

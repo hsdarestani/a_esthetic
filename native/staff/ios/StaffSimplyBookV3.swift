@@ -606,6 +606,9 @@ private final class StaffCalendarTouches: NSObject, ObservableObject, UIGestureR
             tap.delaysTouchesBegan = false
             tap.delaysTouchesEnded = false
             owner.addGestureRecognizer(tap)
+        }
+        if region.swipe != nil, pan.view !== owner {
+            // Grouped views use their own native horizontal ScrollView.
             pan.maximumNumberOfTouches = 1
             pan.delegate = self
             owner.addGestureRecognizer(pan)
