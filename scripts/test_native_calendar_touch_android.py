@@ -60,6 +60,9 @@ def main():
 
     def launch(path):
         payload = base64.b64encode(path.read_bytes()).decode()
+        # adb transports shell commands in a bounded packet. Diagnose size
+        # before invoking adb; never log the full synthetic JSON on failure.
+        assert len(payload)<63000, f"Fixture {path.name} exceeds adb shell argument limit"
         adb("shell", "am", "force-stop", package)
         adb("shell", "am", "start", "-W", "-n", f"{package}/.MainActivity",
             "--es", "APLUS_NATIVE_QA_FIXTURE", payload)

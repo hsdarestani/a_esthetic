@@ -435,6 +435,12 @@ if (fixtureDir) {
         lower, upper:lower + 30, start:clock(lower), end:clock(lower + 30), startLabel:clock(lower),endLabel:clock(lower+30),intervalLabel:clock(lower)+' – '+clock(lower+30)};
     }),
   ];
+  // This stress fixture is deliberately same-day. Strip display metadata
+  // that is redundant with start/end from its repeated screen copies, so
+  // its Base64 Android intent stays below the adb shell packet limit.
+  for(const item of touchCalendar.timeline.events){
+    for(const key of ['continuesBefore','continuesAfter','continuationLabel','startTime','endTime','startLabel','endLabel','multiDay','intervalLabel'])delete item[key];
+  }
   const next = structuredClone(touchCalendar);
   next.timeline.date = '2026-11-24';
   next.timeline.columns[0].date = next.timeline.date;
