@@ -136,4 +136,29 @@ final class NativeCalendarSwipeUITest: XCTestCase {
         print("PASS 50 iOS Simulator calendar scrolls with zero unintended openings")
     }
 
+    func testMultiDayStationDetailsAndContinuation() throws {
+        continueAfterFailure = false
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "02d-calendar-interval", withExtension: "json"))
+        let app = XCUIApplication()
+        app.launchEnvironment["APLUS_NATIVE_QA_FIXTURE"] = try Data(contentsOf: fixture).base64EncodedString()
+        app.launch()
+        let station = app.buttons["calendar-event-block-info:90"].firstMatch
+        XCTAssertTrue(station.waitForExistence(timeout: 15))
+        XCTAssertTrue(station.label.contains("14.12.2026 10:00"))
+        XCTAssertTrue(station.label.contains("15.12.2026 17:00"))
+        XCTAssertTrue(station.label.contains("Weiter"))
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "Station-day-1"; capture.lifetime = .keepAlways; add(capture)
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.48))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -150,dy: 0)))
+        XCTAssertTrue(station.exists)
+        XCTAssertTrue(station.label.contains("Fortsetzung"))
+        let end = XCTAttachment(screenshot: app.screenshot())
+        end.name = "Station-day-2"; end.lifetime = .keepAlways; add(end)
+        station.tap()
+        XCTAssertTrue(app.descendants(matching: .any).containing(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "14.12.2026 10:00", "15.12.2026 17:00")).firstMatch.waitForExistence(timeout: 8))
+        let detail = XCTAttachment(screenshot: app.screenshot())
+        detail.name = "Station-full-interval"; detail.lifetime = .keepAlways; add(detail)
+    }
+
 }

@@ -54,7 +54,7 @@ def tap_text(label, scroll=False):
 
 
 def main():
-    apk, fixture, week_fixture = map(Path, sys.argv[1:])
+    apk, fixture, week_fixture, *interval_fixtures = map(Path, sys.argv[1:])
     package = "de.aplusesthetic.app"
     adb("install", "-r", apk)
 
@@ -95,9 +95,18 @@ def main():
     distance = height // 8
     adb("logcat", "-c")
     swipe(x_station, y, 0, -distance, 550)
-    after = screenshot()
     ruler = (0, station_rows[0] + 5, width // 10, station_rows[-1] - 5)
-    assert ImageChops.difference(before.crop(ruler), after.crop(ruler)).getbbox(), "Timeline did not scroll"
+    # Allow the emulator to publish the new frame; still require actual motion.
+    before.save("artifacts/android-calendar-before-scroll.png")
+    for _ in range(15):
+        after = screenshot()
+        if ImageChops.difference(before.crop(ruler), after.crop(ruler)).getbbox():
+            break
+        time.sleep(.2)
+    else:
+        after.save("artifacts/android-calendar-scroll-failed.png")
+        raise AssertionError("Timeline did not scroll")
+    after.save("artifacts/android-calendar-after-scroll.png")
     swipe(x_appointment, y_appointment, 0, distance, 100)
     for index in range(48):
         x, start = (x_station, y) if index % 2 == 0 else (x_appointment, y_appointment)
@@ -138,6 +147,37 @@ def main():
     weekly = Path("artifacts/weekly.png")
     screenshot().save(weekly)
     subprocess.run([sys.executable, "scripts/test_native_calendar_swipe.py", weekly], check=True)
+
+    if interval_fixtures:
+        launch(interval_fixtures[0])
+        for _ in range(30):
+            day1 = screenshot()
+            width, height = day1.size
+            rows = [y for y in range(height) if day1.getpixel((width//2,y)) == (227,171,91)]
+            if len(rows) > height//3:
+                break
+            time.sleep(1)
+        else:
+            day1.save("artifacts/android-station-failed.png")
+            raise AssertionError("Multi-day Station fixture did not load")
+        day1.save("artifacts/android-station-day1.png")
+        adb("logcat", "-c")
+        swipe(width*3//4, rows[len(rows)//2], -width//3, 0, 280)
+        assert actions()==["day-next"], actions()
+        time.sleep(.5)
+        screenshot().save("artifacts/android-station-day2.png")
+        adb("shell", "input", "tap", width//2, rows[len(rows)//3])
+        assert actions()[-1]=="block-info:90", actions()
+        for _ in range(8):
+            nodes=visible_nodes()
+            labels=" ".join(n.get("text","")+" "+n.get("content-desc","") for n in nodes)
+            if "14.12.2026 10:00" in labels and "15.12.2026 17:00" in labels:
+                break
+            time.sleep(.25)
+        else:
+            raise AssertionError("Station detail omits an endpoint")
+        screenshot().save("artifacts/android-station-details.png")
+        print("PASS Android multi-day Station day switch and German full interval", flush=True)
 
 
 if __name__ == "__main__":

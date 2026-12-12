@@ -531,12 +531,30 @@ final class NativeStaffV3Calendar {
                 String detail=str(event,"detail");
                 String time=str(event,"start")+" – "+str(event,"end");
                 String displayTitle=isAppointment&&!detail.isEmpty()?title+" / "+detail:title;
-                float tx=left+d(5),labelWidth=right-left-d(10);
+                boolean multiDay=event.optBoolean("multiDay");
+                boolean before=event.optBoolean("continuesBefore"),after=event.optBoolean("continuesAfter");
+                String marker=str(event,"continuationLabel");
+                displayTitle=(before?"↑ ":"")+displayTitle+(after?" ↓":"");
+                float tx=left+d(5),labelWidth=right-left-d(before||after?19:10);
                 // Paint strictly within the actual time interval, including short and adjacent bookings.
                 int saved=canvas.save();
                 canvas.clipRect(left+1,y+1,right-1,y+h-1);
                 if(h>=d(14))label(canvas,displayTitle,tx,y+d(13),labelWidth,11,true,h>=d(39)?2:1,textColor);
-                if(h>=d(55))label(canvas,time,tx,y+h-d(7),labelWidth,10,false,1,textColor);
+                if(multiDay){
+                    // Keep short segments clipped to their original geometry.
+                    if(h>=d(84)){
+                        label(canvas,marker,tx,y+d(43),labelWidth,10,true,1,textColor);
+                        label(canvas,str(event,"startLabel"),tx,y+d(57),labelWidth,10,false,2,textColor);
+                        label(canvas,str(event,"endLabel"),tx,y+d(82),labelWidth,10,false,2,textColor);
+                    }else if(h>=d(55)){
+                        label(canvas,marker,tx,y+h-d(7),labelWidth,10,true,1,textColor);
+                    }
+                }else if(h>=d(55))label(canvas,time,tx,y+h-d(7),labelWidth,10,false,1,textColor);
+                // Edge symbols remain visible even if the viewport clips the title.
+                if(h>=d(14)){
+                    if(before)label(canvas,"↑",right-d(13),y+d(12),d(10),10,true,1,textColor);
+                    if(after)label(canvas,"↓",right-d(13),y+h-d(4),d(10),10,true,1,textColor);
+                }
                 canvas.restoreToCount(saved);
                 String id=str(event,"id");
                 if(!id.isEmpty())hitTargets.add(new TouchTarget(new RectF(left,y,right,y+h),id));

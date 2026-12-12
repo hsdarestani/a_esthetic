@@ -1,0 +1,73 @@
+"""Exercise the actual staff fallback calendar module and CSS with synthetic Book data."""
+import argparse
+import functools
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from pathlib import Path
+from threading import Thread
+from playwright.sync_api import sync_playwright
+
+parser=argparse.ArgumentParser()
+parser.add_argument("--root",type=Path,default=Path(__file__).resolve().parents[1])
+parser.add_argument("--before",action="store_true")
+parser.add_argument("--output",type=Path,default=Path("artifacts"))
+args=parser.parse_args()
+args.output.mkdir(parents=True,exist_ok=True)
+server=ThreadingHTTPServer(("127.0.0.1",0),functools.partial(SimpleHTTPRequestHandler,directory=args.root))
+Thread(target=server.serve_forever,daemon=True).start()
+try:
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(args=["--no-sandbox"])
+        page=browser.new_page(viewport={"width":390,"height":844},timezone_id="America/Los_Angeles",is_mobile=True,has_touch=True)
+        page.goto(f"http://127.0.0.1:{server.server_port}/www/mobile/calendar.mjs")
+        page.set_content("""<meta name="viewport" content="width=device-width,initial-scale=1">
+        <link rel="stylesheet" href="/www/mobile/design.css">
+        <style>body{margin:0} #calendar{height:100dvh;grid-template-rows:1fr}</style><main id="calendar" class="mw"></main>""")
+        page.evaluate("""async ()=> {
+            const {createCalendar}=await import('/www/mobile/calendar.mjs');
+            window.source={id:90,staff_id:1,kind:'block',text:'Station',date:'2026-12-14',start:'10:00',end:'17:00',
+                start_at:'2026-12-14T10:00:00+01:00',end_at:'2026-12-15T17:00:00+01:00',editable:false};
+            window.selected=[];
+            createCalendar(document.querySelector('#calendar'),{
+              api:async()=>({appointments:[],blocks:[source],availability:[]}),
+              catalog:{providers:[{id:1,name:'Demo',services:[]}],services:[]},
+              escape:s=>String(s).replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;'),
+              select:item=>selected.push(item),add:()=>{},error:e=>{throw e}
+            });
+        }""")
+        day=page.locator("[data-cal-date]")
+        day.fill("2026-12-14")
+        card=page.locator("[data-cal-item='block:90']")
+        card.wait_for()
+        # Visible start and end align with the 10:00 and midnight ruler.
+        assert card.evaluate("e=>parseFloat(e.style.top)")==744
+        assert abs(card.evaluate("e=>parseFloat(e.style.height)")-1041.6)<.01
+        page.locator("[data-cal-scroll]").evaluate("e=>e.scrollTop=9*60*1.24")
+        if args.before:
+            page.screenshot(path=args.output/"web-before.png")
+        else:
+            assert "14.12.2026 10:00" in card.inner_text()
+            assert "15.12.2026 17:00" in card.inner_text()
+            assert "Weiter" in card.get_attribute("aria-label")
+            page.screenshot(path=args.output/"web-after-day1.png")
+            bounds=card.bounding_box()
+            page.mouse.click(bounds["x"]+60,max(bounds["y"]+40,300))
+            assert page.evaluate("selected.length")==1
+            assert page.evaluate("selected[0].end_at")== "2026-12-15T17:00:00+01:00"
+            assert page.evaluate("selected[0].editable")==False
+            day.fill("2026-12-15")
+            page.wait_for_function("document.querySelector('[data-cal-item]').style.top==='0px'")
+            assert "Fortsetzung" in card.get_attribute("aria-label")
+            assert abs(card.evaluate("e=>parseFloat(e.style.height)")-1264.8)<.01
+            page.locator("[data-cal-scroll]").evaluate("e=>e.scrollTop=0")
+            page.screenshot(path=args.output/"web-after-day2.png")
+            page.set_viewport_size({"width":1100,"height":800})
+            day.fill("2026-12-14")
+            page.locator("[data-cal-mode]").select_option("week")
+            page.wait_for_function("document.querySelectorAll('[data-cal-item]').length===2")
+            assert all("15.12.2026 17:00" in x for x in card.all_text_contents())
+            page.locator("[data-cal-scroll]").evaluate("e=>e.scrollTop=9*60*1.24")
+            page.screenshot(path=args.output/"web-after-week.png")
+            print("PASS Chromium staff fallback daily/weekly interval, geometry, day switch and immutable selection")
+        browser.close()
+finally:
+    server.shutdown()
