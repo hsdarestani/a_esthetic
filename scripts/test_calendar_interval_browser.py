@@ -49,9 +49,8 @@ try:
             assert "15.12.2026 17:00" in card.inner_text()
             assert "Weiter" in card.get_attribute("aria-label")
             page.screenshot(path=args.output/"web-after-day1.png")
-            bounds=card.bounding_box()
-            page.mouse.click(bounds["x"]+60,max(bounds["y"]+40,300))
-            assert page.evaluate("selected.length")==1
+            card.locator("strong").tap()
+            page.wait_for_function("window.selected.length===1")
             assert page.evaluate("selected[0].end_at")== "2026-12-15T17:00:00+01:00"
             assert page.evaluate("selected[0].editable")==False
             day.fill("2026-12-15")
