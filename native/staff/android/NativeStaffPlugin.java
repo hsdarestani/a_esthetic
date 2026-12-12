@@ -98,6 +98,7 @@ public final class NativeStaffPlugin extends Plugin {
     private boolean backgrounded;
     // Keeps direction across the asynchronous native -> Book -> native render.
     private NativeStaffV3Calendar liveCalendar;
+    private JSONObject syntheticCalendarActions;
     private final Map<String, EditText> edits = new LinkedHashMap<>();
     private final Map<String, String> choices = new LinkedHashMap<>();
 
@@ -147,6 +148,14 @@ public final class NativeStaffPlugin extends Plugin {
     }
     private void action(String id) {
         if (id.isEmpty() || pickerCall!=null) return;
+        if(syntheticCalendarActions!=null){
+            android.util.Log.i("APlusCalendarQA","ACTION "+id);
+            JSONObject next=syntheticCalendarActions.optJSONObject(id);
+            int separator=id.indexOf(':');
+            if(next==null&&separator>=0)next=syntheticCalendarActions.optJSONObject(id.substring(0,separator)+":*");
+            if(next!=null)draw(next);
+            return;
+        }
         JSObject values=fieldValues();
         JSObject event = new JSObject(); event.put("id", id); event.put("values", values);
         event.put("screenKey",screenKey);
@@ -666,6 +675,7 @@ public final class NativeStaffPlugin extends Plugin {
             try{
                 JSONObject fixture=new JSONObject(new String(Base64.decode(payload,Base64.DEFAULT),java.nio.charset.StandardCharsets.UTF_8));
                 JSONObject screen=fixture.getJSONObject("screen");
+                syntheticCalendarActions=fixture.optJSONObject("actions");
                 openWorkspace(screen,fixture.optJSONObject("calendar"));
                 JSONArray transitions=fixture.optJSONArray("transitions");
                 if(transitions!=null&&transitions.length()>0){
@@ -1030,6 +1040,7 @@ public final class NativeStaffPlugin extends Plugin {
         choices.clear();
         calendarScreen=null;
         liveCalendar=null;
+        syntheticCalendarActions=null;
         screenScroll=null;
         screenKey="";
         dialog=null;

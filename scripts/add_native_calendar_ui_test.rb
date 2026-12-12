@@ -21,10 +21,10 @@ test.build_configurations.each do |config|
 end
 swift = project.main_group.new_file(File.expand_path('native/staff/ios/NativeCalendarSwipeUITest.swift'))
 test.add_file_references([swift])
-fixture = project.main_group.new_file(File.expand_path('qa-fixtures/02b-calendar-week.json'))
-test.resources_build_phase.add_file_reference(fixture, true)
-day_fixture = project.main_group.new_file(File.expand_path('qa-fixtures/02-calendar.json'))
-test.resources_build_phase.add_file_reference(day_fixture, true)
+%w[02b-calendar-week 02-calendar 02c-calendar-touch].each do |name|
+  path = File.expand_path("qa-fixtures/#{name}.json")
+  test.resources_build_phase.add_file_reference(project.main_group.new_file(path), true) if File.exist?(path)
+end
 project.save
 scheme = Xcodeproj::XCScheme.new
 scheme.configure_with_targets(app, test)
