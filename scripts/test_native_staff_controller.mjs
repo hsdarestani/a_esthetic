@@ -147,11 +147,13 @@ assert.equal(current.timeline.provider,'1','admin calendar initially filters to 
 assert.equal(current.fields.find(f=>f.id==='provider_filter').value,'1');
 assert.ok(current.timeline.events.some(e=>e.id==='block-info:90'));
 capture('02-calendar');
+const touchCalendar = structuredClone(current);
 await click('cal-mode:week');
 assert.equal(current.timeline.columns.length,7);
 capture('02b-calendar-week');
 await click('cal-mode:day');
 await click('block-info:90');
+const touchBlock = structuredClone(current);
 assert.match(current.message,/SimplyBook/);
 assert.ok(!current.actions.some(x=>x.id==='save-block-edit'));
 await click('block-editability-diagnostic');
@@ -171,6 +173,7 @@ assert.deepEqual(current.fields.slice(0,3).map(f=>f.id),['service_id','staff_id'
 assert.equal(current.fields.find(f=>f.id==='customer_id').value,'');
 assert.equal(current.fields.find(f=>f.id==='service_id').value,'');
 capture('03-new-appointment');
+const touchCreate = structuredClone(current);
 assert.ok(!current.fields.find(f=>f.id==='staff_id').options.some(o=>o.value==='2'),'imported provider unavailable for local booking');
 assert.ok(!current.fields.find(f=>f.id==='service_id').options.some(o=>o.value==='2'),'imported service unavailable for local booking');
 await click('calendar-client-search',{...Object.fromEntries(current.fields.map(f=>[f.id,f.value])),_patient_query:'Demo'});
@@ -413,7 +416,31 @@ await click('calendar');
 await click('appointment:44');
 assert.ok(current.actions.some(action=>action.id==='edit-appointment'),'server-enabled source booking can be rescheduled by admin');
 assert.ok(current.actions.some(action=>action.id==='cancel-appointment'),'server-enabled source booking can be cancelled by admin');
+const touchAppointment = structuredClone(current);
 await click('edit-appointment');
+if (fixtureDir) {
+  const station = touchCalendar.timeline.events.find(event => event.id === 'block-info:90');
+  const appointment = touchCalendar.timeline.events.find(event => event.id === 'appointment:44');
+  const clock = minute => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${minute % 60 ? '30' : '00'}`;
+  touchCalendar.timeline.events = [
+    {...station, title:'Station', start:'10:00', end:'20:00', lower:600, upper:1200, lane:0, lanes:2},
+    ...Array.from({length:18}, (_, index) => {
+      const lower = 600 + index * 30;
+      return {...appointment, id:`appointment:${100 + index}`, lane:1, lanes:2,
+        lower, upper:lower + 30, start:clock(lower), end:clock(lower + 30)};
+    }),
+  ];
+  const next = structuredClone(touchCalendar);
+  next.timeline.date = '2026-11-24';
+  next.timeline.columns[0].date = next.timeline.date;
+  writeFileSync(join(fixtureDir,'02c-calendar-touch.json'),JSON.stringify({
+    screen:touchCalendar, calendar:touchCalendar,
+    actions:{
+      'block-info:90':touchBlock, 'appointment:*':touchAppointment, 'edit-appointment':current,
+      'slot:*':touchCreate, calendar:touchCalendar, 'day-next':next, 'day-prev':touchCalendar,
+    },
+  }));
+}
 assert.deepEqual(current.fields.map(field=>field.id),['date','start'],
   'source appointment offers only the two supported editable time fields');
 await native.destroy();

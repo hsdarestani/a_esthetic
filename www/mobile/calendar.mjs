@@ -59,7 +59,7 @@ export function createCalendar(container, {api, catalog, escape, select, add, er
   const firstHour = 0;
   const lastHour = 24;
   let pointer;
-  let suppressClickUntil = 0;
+  let touchTap;
 
   container.innerHTML = `
     <div class="mw-calendar">
@@ -254,7 +254,6 @@ export function createCalendar(container, {api, catalog, escape, select, add, er
   }
 
   container.addEventListener('click', event => {
-    if (performance.now() < suppressClickUntil && event.target.closest('[data-cal-item]')) return;
     const button = event.target.closest('button');
     if (!button) return;
     if (button.hasAttribute('data-cal-today')) activate(today());
@@ -262,6 +261,10 @@ export function createCalendar(container, {api, catalog, escape, select, add, er
     if (button.dataset.calShift) activate(shiftDay(state.date, Number(button.dataset.calShift)));
     if (button.hasAttribute('data-cal-add')) add(state.date, state.view === 'service' ? 'all' : state.filter);
     if (button.dataset.calItem) {
+      // Keyboard and assistive activation can dispatch a click without a
+      // pointer sequence. A touch click must belong to a completed tap.
+      if (event.detail !== 0 && touchTap
+          && (!touchTap.completed || touchTap.button !== button)) return;
       const item = container._calendarItems?.get(button.dataset.calItem);
       if (item) select(item);
     }
@@ -276,10 +279,25 @@ export function createCalendar(container, {api, catalog, escape, select, add, er
   get('date').onchange = event => { if (event.target.value) activate(event.target.value); };
   scroll.addEventListener('scroll', () => { get('columns').scrollLeft = scroll.scrollLeft; }, {passive:true, ...listen});
   scroll.addEventListener('pointerdown', event => {
+    if (event.pointerType === 'touch' || event.pointerType === 'pen') {
+      if (event.isPrimary) {
+        touchTap = {
+          id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp,
+          top: scroll.scrollTop, left: scroll.scrollLeft,
+          button: event.target.closest('[data-cal-item]'), cancelled: false, completed: false,
+        };
+      } else if (touchTap) touchTap.cancelled = true;
+    } else if (event.isPrimary) touchTap = undefined;
     if (!['day','week'].includes(state.view) || !event.isPrimary || event.button !== 0) return;
     pointer = {id:event.pointerId, x:event.clientX, y:event.clientY, dx:0, locked:false};
   }, listen);
+  function movedFromTapStart(event) {
+    return Math.hypot(event.clientX - touchTap.x, event.clientY - touchTap.y) >= 8
+      || scroll.scrollTop !== touchTap.top || scroll.scrollLeft !== touchTap.left;
+  }
   scroll.addEventListener('pointermove', event => {
+    if (touchTap?.id === event.pointerId && (movedFromTapStart(event)
+        || event.getCoalescedEvents?.().some(movedFromTapStart))) touchTap.cancelled = true;
     if (pointer?.id !== event.pointerId) return;
     const dx = event.clientX - pointer.x;
     const dy = event.clientY - pointer.y;
@@ -293,11 +311,14 @@ export function createCalendar(container, {api, catalog, escape, select, add, er
     track.style.translate = `${Math.max(-110, Math.min(110,dx*.48))}px 0`;
   }, listen);
   function release(event) {
+    if (touchTap?.id === event.pointerId) {
+      touchTap.completed = event.type === 'pointerup' && !touchTap.cancelled
+        && !movedFromTapStart(event) && event.timeStamp - touchTap.time < 400;
+    }
     if (pointer?.id !== event.pointerId) return;
     const {dx, locked} = pointer;
     pointer = null;
     track.style.translate = '';
-    if (locked) suppressClickUntil = performance.now() + 180;
     if (event.type === 'pointerup' && locked && Math.abs(dx) >= 40) activate(shiftDay(state.date, dx < 0 ? 1 : -1));
   }
   scroll.addEventListener('pointerup', release, listen);

@@ -1054,6 +1054,12 @@ class StaffBridgeViewController: CAPBridgeViewController {
         try? FileManager.default.removeItem(at: file)
         let state = StaffScreenState()
         state.calendarScreen = fixture["calendar"] as? [String: Any] ?? [:]
+        if let actions = fixture["actions"] as? [String: [String: Any]] {
+            state.send = { [weak state] id, _ in
+                let prefix = id.split(separator: ":", maxSplits: 1).first.map { String($0) + ":*" } ?? ""
+                if let next = actions[id] ?? actions[prefix] { state?.replace(next) }
+            }
+        }
         state.replace(screen)
         let host = UIHostingController(rootView: StaffNativeScreen(state: state))
         host.modalPresentationStyle = .fullScreen

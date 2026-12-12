@@ -2,6 +2,7 @@
 // Isolated from V2; retains existing authenticated Book read/write actions.
 // Native UI owns no patient data, booking state or credentials.
 import SwiftUI
+import UIKit.UIGestureRecognizerSubclass
 
 private struct StaffCalendarVerticalOffset: PreferenceKey {
     static var defaultValue: CGFloat = 0
@@ -17,6 +18,7 @@ struct StaffSimplyBookV3: View {
     @State private var showActions = false
     @State private var showViewModes = false
     @State private var verticalOffset: CGFloat = 0
+    @StateObject private var calendarTouches = StaffCalendarTouches()
     @Namespace private var timelineVerticalSpace
 
     private let navy = Color(red: 32/255, green: 43/255, blue: 61/255)
@@ -43,7 +45,7 @@ struct StaffSimplyBookV3: View {
     private func navigateTo(_ day: String) {
         navigate("date:"+day, forward: day >= selectedDate)
     }
-    private func swipeGesture(weekNavigation: Bool) -> some Gesture {
+    private var weekSwipe: some Gesture {
         DragGesture(minimumDistance: 24, coordinateSpace: .global)
             .onEnded { drag in
                 let dx = drag.translation.width
@@ -52,8 +54,7 @@ struct StaffSimplyBookV3: View {
                     return
                 }
                 let forward=dx < 0
-                navigate(weekNavigation ? (forward ? "week-next":"week-prev")
-                                        : (forward ? "day-next":"day-prev"), forward:forward)
+                navigate(forward ? "week-next" : "week-prev", forward: forward)
             }
     }
 
@@ -258,7 +259,7 @@ struct StaffSimplyBookV3: View {
         .padding(.horizontal, 10)
         .padding(.bottom, 6)
         .background(.white)
-        .simultaneousGesture(swipeGesture(weekNavigation:true))
+        .simultaneousGesture(weekSwipe)
     }
 
     // Daily view has exactly one native vertical scroll owner. The ruler and
@@ -283,7 +284,9 @@ struct StaffSimplyBookV3: View {
                         .contentShape(Rectangle())
                     if let column = columns.first {
                         gridColumn(index: 0, column: column, width: width)
-                            .simultaneousGesture(swipeGesture(weekNavigation: false))
+                            .background(StaffCalendarTouchRegion(router: calendarTouches, swipe: { forward in
+                                navigate(forward ? "day-next" : "day-prev", forward: forward)
+                            }).allowsHitTesting(false))
                     } else {
                         Color.white.frame(width: width, height: hourHeight * CGFloat(hourCount))
                     }
@@ -402,19 +405,17 @@ struct StaffSimplyBookV3: View {
             }
             ForEach(0..<(hourCount*2), id: \.self) { slot in
                 let slotTime = String(format: "%02d:%02d", firstHour+slot/2, (slot%2)*30)
-                Button {
-                    let staff = mode == "provider" ? text(column, "ref") : selectedProvider
-                    fire("slot:" + text(column, "date") + ":" + slotTime + ":" + staff)
-                } label: {
-                    Color.clear.frame(width: width, height: hourHeight / 2)
-                }
-                .buttonStyle(.plain)
-                .offset(y: CGFloat(slot) * hourHeight / 2)
-                .accessibilityLabel(t("Zeit", "Time") + " " + slotTime)
-                .accessibilityIdentifier("calendar-slot-\(index)-\(slotTime)")
+                Color.clear.frame(width: width, height: hourHeight / 2)
+                    .modifier(StaffCalendarTap(router: calendarTouches, priority: 0,
+                                               label: t("Zeit", "Time") + " " + slotTime,
+                                               identifier: "calendar-slot-\(index)-\(slotTime)") {
+                        let staff = mode == "provider" ? text(column, "ref") : selectedProvider
+                        fire("slot:" + text(column, "date") + ":" + slotTime + ":" + staff)
+                    })
+                    .offset(y: CGFloat(slot) * hourHeight / 2)
             }
-            ForEach(Array(events.filter { number($0,"column") == index }.enumerated()), id: \.offset) { _, event in
-                appointmentBlock(event, columnWidth: width)
+            ForEach(Array(events.filter { number($0,"column") == index }.enumerated()), id: \.offset) { order, event in
+                appointmentBlock(event, columnWidth: width, priority: order + 1)
             }
             Rectangle().fill(rule).frame(width: 0.6)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -424,7 +425,7 @@ struct StaffSimplyBookV3: View {
         .clipped()
     }
 
-    private func appointmentBlock(_ event: [String: Any], columnWidth: CGFloat) -> some View {
+    private func appointmentBlock(_ event: [String: Any], columnWidth: CGFloat, priority: Int) -> some View {
         let start = number(event,"lower")
         let finish = number(event,"upper")
         let laneCount = max(number(event,"lanes"),1)
@@ -439,11 +440,8 @@ struct StaffSimplyBookV3: View {
         let detail = text(event,"detail")
         let displayTitle = isAppointment && !detail.isEmpty ? title+" / "+detail : title
         let time = text(event,"start") + " – " + text(event,"end")
-        return Button {
-            let id = text(event,"id")
-            if !id.isEmpty { fire(id) }
-        } label: {
-            VStack(alignment: isAppointment ? .leading : .center, spacing: 2) {
+        let id = text(event, "id")
+        return VStack(alignment: isAppointment ? .leading : .center, spacing: 2) {
                 if height >= 14 {
                     Text(displayTitle)
                         .font(.system(size: 11, weight: .semibold))
@@ -466,10 +464,11 @@ struct StaffSimplyBookV3: View {
             .clipShape(RoundedRectangle(cornerRadius: 3))
             .overlay(RoundedRectangle(cornerRadius: 3).stroke(.white.opacity(0.65), lineWidth: 0.6))
             .clipped()
-        }
-        .buttonStyle(.plain)
+        .modifier(StaffCalendarTap(router: calendarTouches, priority: priority,
+                                   label: title + " " + time, identifier: "calendar-event-" + id) {
+            if !id.isEmpty { fire(id) }
+        })
         .offset(x: CGFloat(lane) * width + inset, y: CGFloat(start-firstMinute) * hourHeight / 60)
-        .accessibilityLabel(title+" "+time)
     }
 
     private var filterSheet: some View {
@@ -522,6 +521,188 @@ struct StaffSimplyBookV3: View {
             .navigationBarItems(trailing: Button(t("Schließen", "Close")) { showNavigation=false })
         }
 
+    }
+}
+
+private struct StaffCalendarTap: ViewModifier {
+    let router: StaffCalendarTouches
+    let priority: Int
+    let label: String
+    let identifier: String
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        content.background(StaffCalendarTouchRegion(router: router, priority: priority,
+                                                   tap: action).allowsHitTesting(false))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityIdentifier(identifier)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { action() }
+    }
+}
+
+// These markers provide live geometry without taking touches away from the
+// scroll view. One native tap recognizer covers the entire visible timeline.
+private struct StaffCalendarTouchRegion: UIViewRepresentable {
+    let router: StaffCalendarTouches
+    var priority = 0
+    var tap: (() -> Void)? = nil
+    var swipe: ((Bool) -> Void)? = nil
+
+    func makeUIView(context: Context) -> Region {
+        let region = Region()
+        region.isUserInteractionEnabled = false
+        region.isAccessibilityElement = false
+        return region
+    }
+
+    func updateUIView(_ region: Region, context: Context) {
+        region.router = router
+        region.priority = priority
+        region.tap = tap
+        region.swipe = swipe
+        region.register()
+    }
+
+    final class Region: UIView {
+        weak var router: StaffCalendarTouches?
+        var priority = 0
+        var tap: (() -> Void)?
+        var swipe: ((Bool) -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            register()
+        }
+
+        func register() {
+            guard window != nil else { return }
+            var ancestor = superview
+            while let view = ancestor {
+                if let scroll = view as? UIScrollView {
+                    router?.register(self, in: scroll)
+                    return
+                }
+                ancestor = view.superview
+            }
+        }
+    }
+}
+
+private final class StaffCalendarTouches: NSObject, ObservableObject, UIGestureRecognizerDelegate {
+    private weak var scroll: UIScrollView?
+    private let regions = NSHashTable<StaffCalendarTouchRegion.Region>.weakObjects()
+    private weak var swipeRegion: StaffCalendarTouchRegion.Region?
+    private lazy var tap = StaffCalendarTapRecognizer(target: self, action: #selector(tapped))
+    private lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(panned))
+
+    func register(_ region: StaffCalendarTouchRegion.Region, in owner: UIScrollView) {
+        if scroll !== owner {
+            scroll?.removeGestureRecognizer(tap)
+            scroll?.removeGestureRecognizer(pan)
+            scroll = owner
+            tap.cancelsTouchesInView = false
+            tap.delaysTouchesBegan = false
+            tap.delaysTouchesEnded = false
+            owner.addGestureRecognizer(tap)
+        }
+        if region.swipe != nil, pan.view !== owner {
+            // Grouped views use their own native horizontal ScrollView.
+            pan.maximumNumberOfTouches = 1
+            pan.delegate = self
+            owner.addGestureRecognizer(pan)
+            owner.panGestureRecognizer.require(toFail: pan)
+        }
+        regions.add(region)
+    }
+
+    @objc private func tapped(_ gesture: StaffCalendarTapRecognizer) {
+        guard let scroll, let start = gesture.startLocation else { return }
+        let target = regions.allObjects.filter { region in
+            region.tap != nil && region.isDescendant(of: scroll)
+                && region.bounds.contains(region.convert(start, from: nil))
+                && region.bounds.contains(gesture.location(in: region))
+        }.max { $0.priority < $1.priority }
+        target?.tap?()
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let scroll else { return false }
+        swipeRegion = regions.allObjects.first { region in
+            region.swipe != nil && region.isDescendant(of: scroll)
+                && region.bounds.contains(touch.location(in: region))
+        }
+        return swipeRegion != nil
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        let velocity = pan.velocity(in: scroll)
+        return abs(velocity.x) > abs(velocity.y) * 1.8
+    }
+
+    @objc private func panned(_ gesture: UIPanGestureRecognizer) {
+        guard gesture.state == .ended else { return }
+        let delta = gesture.translation(in: scroll)
+        let projectedX = delta.x + gesture.velocity(in: scroll).x * 0.15
+        guard (abs(delta.x) > 65 || (abs(delta.x) > 28 && abs(projectedX) > 110)),
+              abs(delta.x) > abs(delta.y) * 1.8 else { return }
+        swipeRegion?.swipe?(delta.x < 0)
+    }
+}
+
+// This discrete recognizer observes motion without delaying the scroll view.
+// Measure in window coordinates so a moving or bouncing grid cannot mask motion.
+private final class StaffCalendarTapRecognizer: UIGestureRecognizer {
+    private let slopSquared: CGFloat = 8 * 8
+    private let maximumDuration: TimeInterval = 0.4
+    private var start: (location: CGPoint, timestamp: TimeInterval)?
+    private var initialOffset: CGPoint?
+    var startLocation: CGPoint? { start?.location }
+
+    override func reset() {
+        super.reset()
+        start = nil
+        initialOffset = nil
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard start == nil, touches.count == 1, let touch = touches.first else {
+            state = .failed
+            return
+        }
+        start = (touch.location(in: nil), touch.timestamp)
+        initialOffset = (view as? UIScrollView)?.contentOffset
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first else { return }
+        if (event.coalescedTouches(for: touch) ?? [touch]).contains(where: { !isTapSample($0) })
+            || !isTapSample(touch) {
+            state = .failed
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first, isTapSample(touch),
+              initialOffset == (view as? UIScrollView)?.contentOffset else {
+            state = .failed
+            return
+        }
+        state = .recognized
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        state = .failed
+    }
+
+    private func isTapSample(_ touch: UITouch) -> Bool {
+        guard let start else { return false }
+        let point = touch.location(in: nil)
+        let dx = point.x - start.location.x
+        let dy = point.y - start.location.y
+        return dx * dx + dy * dy < slopSquared
+            && touch.timestamp - start.timestamp < maximumDuration
     }
 }
 

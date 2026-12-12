@@ -15,6 +15,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.FrameLayout;
@@ -359,7 +360,7 @@ final class NativeStaffV3Calendar {
         for(int i=0;i<cols.length();i++){
             final int index=i;
             JSONObject col=at(cols,i);
-            TimeColumn view=new TimeColumn(ctx,index,col,colWidth);
+            TimeColumn view=new TimeColumn(ctx,index,col);
             grid.addView(view,lp(colWidth,(hourEnd-hourStart)*hourHeight));
         }
         vertical.addView(grid,new ScrollView.LayoutParams(wholeWidth,(hourEnd-hourStart)*hourHeight));
@@ -450,14 +451,15 @@ final class NativeStaffV3Calendar {
         private final JSONObject column;
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final ArrayList<TouchTarget> hitTargets=new ArrayList<>();
+        private final int tapSlop;
         private float downX,downY;
         private boolean draggingHorizontal;
-        private boolean consumingGesture;
-        private float lastDelta;
-        private final int columnWidth;
-        TimeColumn(Context context,int index,JSONObject column,int width){
+        private boolean tapCandidate;
+        private String downAction;
+        TimeColumn(Context context,int index,JSONObject column){
             super(context);
-            this.index=index;this.column=column;this.columnWidth=width;
+            this.index=index;this.column=column;
+            tapSlop=Math.min(d(8),ViewConfiguration.get(context).getScaledTouchSlop());
             setLayerType(View.LAYER_TYPE_SOFTWARE,null);
             setBackgroundColor(Color.WHITE);
             setClickable(true);
@@ -541,53 +543,80 @@ final class NativeStaffV3Calendar {
             }
             paint.setColor(LINES);canvas.drawLine(0,0,0,getHeight(),paint);
         }
+        private boolean isTapPosition(float x,float y){
+            float dx=x-downX,dy=y-downY;
+            return dx*dx+dy*dy<tapSlop*tapSlop;
+        }
+        private String actionAt(float x,float y){
+            if(x<0||x>=getWidth()||y<0||y>=getHeight())return "";
+            // The last drawn entry is on top if intervals overlap.
+            for(int i=hitTargets.size()-1;i>=0;i--){
+                TouchTarget target=hitTargets.get(i);
+                if(target.bounds.contains(x,y))return target.action;
+            }
+            int minutes=hourStart*60+(int)(y/hourHeight*60f);
+            minutes=Math.min(hourEnd*60-30,(minutes/30)*30);
+            String time=String.format(Locale.ROOT,"%02d:%02d",minutes/60,minutes%60);
+            String staff="provider".equals(mode())?str(column,"ref"):selectedProvider();
+            return "slot:"+str(column,"date")+":"+time+":"+staff;
+        }
+        private void endTouch(){
+            if(draggingHorizontal&&"day".equals(mode())){
+                getParent().requestDisallowInterceptTouchEvent(false);
+                animate().translationX(0).setDuration(145).start();
+            }
+            draggingHorizontal=false;
+            tapCandidate=false;
+            downAction=null;
+        }
         @Override public boolean onTouchEvent(MotionEvent e){
             switch(e.getActionMasked()){
                 case MotionEvent.ACTION_DOWN:
-                    downX=e.getRawX();downY=e.getRawY();lastDelta=0;
-                    draggingHorizontal=false;consumingGesture=false;
+                    animate().cancel();
+                    setTranslationX(0);
+                    downX=e.getRawX();downY=e.getRawY();
+                    draggingHorizontal=false;
+                    tapCandidate=true;
+                    downAction=actionAt(e.getX(),e.getY());
                     return true;
                 case MotionEvent.ACTION_MOVE: {
+                    if(downAction==null)return true;
                     float dx=e.getRawX()-downX,dy=e.getRawY()-downY;
-                    if(!draggingHorizontal && Math.abs(dx)>d(14) && Math.abs(dx)>Math.abs(dy)*1.45f){
-                        draggingHorizontal=true;
-                        if("day".equals(mode()))getParent().requestDisallowInterceptTouchEvent(true);
+                    if(tapCandidate){
+                        // Android may batch a movement away from the origin
+                        // and back together. Losing tap eligibility is final.
+                        float offsetX=e.getRawX()-e.getX(),offsetY=e.getRawY()-e.getY();
+                        for(int i=0;i<e.getHistorySize()&&tapCandidate;i++){
+                            tapCandidate=isTapPosition(e.getHistoricalX(i)+offsetX,e.getHistoricalY(i)+offsetY);
+                        }
+                        tapCandidate=tapCandidate&&isTapPosition(e.getRawX(),e.getRawY());
                     }
-                    if(draggingHorizontal&&"day".equals(mode())){
-                        consumingGesture=true;
-                        lastDelta=Math.max(-d(185),Math.min(d(185),dx));
-                        setTranslationX(lastDelta);
+                    if("day".equals(mode())&&!draggingHorizontal&&Math.abs(dx)>d(14)&&Math.abs(dx)>Math.abs(dy)*1.45f){
+                        draggingHorizontal=true;
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                    }
+                    if(draggingHorizontal){
+                        setTranslationX(Math.max(-d(185),Math.min(d(185),dx)));
                     }
                     return true;
                 }
                 case MotionEvent.ACTION_UP:{
                     float dx=e.getRawX()-downX,dy=e.getRawY()-downY;
-                    if("day".equals(mode())&&draggingHorizontal&&Math.abs(dx)>d(60)&&
-                        Math.abs(dx)>Math.abs(dy)*1.4f){
-                        int dir=dx<0?1:-1;
-                        // Keep the outgoing grid readable until the fetched
-                        // adjacent page is ready; never fade the calendar out.
-                        animate().translationX(0).alpha(1).setDuration(140).start();
-                        fire(dir>0?"day-next":"day-prev");
-                        return true;
+                    String action="";
+                    if(draggingHorizontal&&Math.abs(dx)>d(60)&&Math.abs(dx)>Math.abs(dy)*1.4f){
+                        action=dx<0?"day-next":"day-prev";
+                    }else if(tapCandidate&&isTapPosition(e.getRawX(),e.getRawY())&&
+                            e.getEventTime()-e.getDownTime()<Math.min(400,ViewConfiguration.getLongPressTimeout())&&
+                            downAction!=null&&downAction.equals(actionAt(e.getX(),e.getY()))){
+                        action=downAction;
                     }
-                    animate().translationX(0).alpha(1).setDuration(145).start();
-                    if(Math.abs(dx)<d(12)&&Math.abs(dy)<d(12)){
-                        float px=e.getX(),py=e.getY();
-                        for(TouchTarget target:hitTargets)if(target.bounds.contains(px,py)){
-                            fire(target.action);return true;
-                        }
-                        int minutes=hourStart*60+Math.max(0,(int)(py/hourHeight*60f));
-                        minutes=Math.min(hourEnd*60-30,(minutes/30)*30);
-                        String time=String.format(Locale.ROOT,"%02d:%02d",minutes/60,minutes%60);
-                        String date=str(column,"date");
-                        String staff="provider".equals(mode())?str(column,"ref"):selectedProvider();
-                        fire("slot:"+date+":"+time+":"+staff);
-                    }
+                    endTouch();
+                    fire(action);
                     return true;
                 }
+                case MotionEvent.ACTION_POINTER_DOWN:
                 case MotionEvent.ACTION_CANCEL:
-                    animate().translationX(0).alpha(1).setDuration(145).start();
+                    endTouch();
                     return true;
             }
             return true;

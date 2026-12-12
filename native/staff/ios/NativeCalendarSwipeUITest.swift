@@ -15,12 +15,12 @@ final class NativeCalendarSwipeUITest: XCTestCase {
         let originalColumnX = first.frame.minX
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.89, dy: 0.48))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.23, dy: 0.48))
-        start.press(forDuration: 0.08, thenDragTo: end)
-        // Wait until the scroll gesture settles. The test is not satisfied by
-        // a fixed screenshot: the date column must actually move.
-        let moved = NSPredicate { _, _ in !first.exists || abs(first.frame.minX - originalColumnX) > 35 }
-        let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: moved, object: nil)], timeout: 5)
-        XCTAssertEqual(result, .completed)
+        start.press(forDuration: 0.08, thenDragTo: end, withVelocity:.slow, thenHoldForDuration:0)
+        // XCTest waits for the swipe to settle. Measure the moved column
+        // directly so an accessibility lookup cannot outlive an outer waiter.
+        if first.exists {
+            XCTAssertGreaterThan(abs(first.frame.minX - originalColumnX), 35, "The weekly grid must scroll horizontally")
+        }
         XCTAssertTrue(ruler.exists)
         XCTAssertEqual(ruler.frame.minX, originalRulerX, accuracy: 1)
     }
@@ -57,6 +57,83 @@ final class NativeCalendarSwipeUITest: XCTestCase {
         XCTAssertEqual(rulerDelta, slotDelta, accuracy: 2, "Hour ruler and grid must move by the same amount")
         XCTAssertEqual(headings.count, 1)
         XCTAssertEqual(heading.frame.minY, headingY, accuracy: 1)
+    }
+
+    func testCalendarEntriesOnlyOpenOnIntentionalTaps() throws {
+        continueAfterFailure = false
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "02c-calendar-touch", withExtension: "json"))
+        let app = XCUIApplication()
+        app.launchEnvironment["APLUS_NATIVE_QA_FIXTURE"] = try Data(contentsOf: fixture).base64EncodedString()
+        app.launch()
+        let heading = app.staticTexts["calendar-day-heading"].firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 15))
+        let scroll = app.scrollViews["calendar-day-scroll"].firstMatch
+        XCTAssertTrue(scroll.exists)
+        let station = app.buttons["calendar-event-block-info:90"].firstMatch
+        XCTAssertTrue(station.exists, "The Station block must remain accessible as a button")
+        let close = app.buttons["Close"].firstMatch
+        let ruler = app.staticTexts["calendar-ruler-time-14"].firstMatch
+        let initialRulerY = ruler.frame.minY
+        let viewport = scroll.frame
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            origin.withOffset(CGVector(dx:viewport.minX + viewport.width * x,
+                                       dy:viewport.minY + viewport.height * y))
+        }
+        func drag(_ start: XCUICoordinate, x: CGFloat, y: CGFloat,
+                  velocity: XCUIGestureVelocity = .default) {
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx:x,dy:y)),
+                        withVelocity: velocity, thenHoldForDuration: 0)
+        }
+        let stationPoint = point(0.35, 0.47)
+        let appointmentPoint = point(0.78, 0.47)
+        func assertCalendar(_ description: String) {
+            XCTAssertFalse(close.exists, description)
+            XCTAssertTrue(heading.exists, description)
+        }
+
+        drag(stationPoint, x:0, y:-145, velocity:.slow)
+        assertCalendar("Slow scroll starting on Station")
+        XCTAssertLessThan(ruler.frame.minY, initialRulerY - 30, "The timeline must actually scroll")
+        drag(appointmentPoint, x:0, y:145, velocity:.fast)
+        assertCalendar("Fast scroll starting on an appointment")
+        for index in 2..<50 {
+            let direction: CGFloat = (index / 2).isMultiple(of:2) ? -1 : 1
+            let start = index.isMultiple(of:2) ? stationPoint : appointmentPoint
+            switch index % 4 {
+            case 0: drag(start, x:0, y:direction * 20, velocity:.slow)
+            case 1: drag(start, x:20, y:direction * 85, velocity:.slow)
+            default: drag(start, x:0, y:direction * 100, velocity:.fast)
+            }
+            assertCalendar("Unintended opening during repeated gesture \(index + 1)")
+        }
+        stationPoint.press(forDuration:0.65)
+        assertCalendar("A long press on Station must not select it")
+        drag(stationPoint, x:6, y:7, velocity:.slow)
+        assertCalendar("Small diagonal motion must not select Station")
+        let day = heading.label
+        drag(appointmentPoint, x:-150, y:2, velocity:.fast)
+        assertCalendar("Horizontal swipe from an appointment")
+        XCTAssertNotEqual(heading.label, day, "A horizontal swipe must change the day")
+        drag(stationPoint, x:150, y:2, velocity:.fast)
+        XCTAssertEqual(heading.label, day)
+
+        stationPoint.tap()
+        XCTAssertTrue(close.exists, "A Station tap must open its sheet")
+        close.tap()
+        drag(stationPoint, x:0, y:-125)
+        assertCalendar("Scroll immediately after closing the Station sheet")
+        appointmentPoint.tap()
+        XCTAssertTrue(close.exists, "A single appointment tap must open its details")
+        let edit = app.buttons["Edit"].firstMatch
+        for _ in 0..<3 where !edit.isHittable { app.swipeUp() }
+        XCTAssertTrue(edit.isHittable, "The appointment sheet must allow editing")
+        edit.tap()
+        XCTAssertTrue(app.descendants(matching:.any)["Edit appointment"].firstMatch.exists)
+        close.tap()
+        drag(appointmentPoint, x:0, y:-100)
+        assertCalendar("Scroll immediately after closing the edit form")
+        print("PASS 50 iOS Simulator calendar scrolls with zero unintended openings")
     }
 
 }
