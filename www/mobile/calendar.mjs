@@ -225,11 +225,12 @@ export function createCalendar(container, {api, catalog, escape, select, add, er
         const title = item.type === 'appointment' ? item.customer_name : item.text;
         const label = item.type === 'appointment' ? item.service_name : item.kind === 'note' ? 'Notiz' : 'Gesperrt';
         const geometry = `top:${item.lower*PX}px;height:${(item.upper-item.lower)*PX}px;left:${100*item.lane/item.lanes}%;width:${100/item.lanes}%`;
-        return `<button type="button" class="mw-cal-event mw-cal-${item.type}" data-cal-item="${item.type}:${item.id}" style="${geometry}"
+        return `<button type="button" class="mw-cal-event mw-cal-${item.type}${item.multiDay ? ' mw-cal-multiday' : ''}" data-cal-item="${item.type}:${item.id}" style="${geometry}"
           aria-label="${escape(`${item.multiDay ? item.intervalLabel : item.start} · ${title} · ${label} ${item.continuationLabel}`)}" title="${escape(item.intervalLabel+' '+item.continuationLabel)}">
+          ${item.multiDay ? '<span class="mw-cal-interval-copy">' : ''}
           ${(item.continuesBefore||item.continuesAfter) && item.upper-item.lower>=45 ? `<small class="mw-cal-continuation">${escape(item.continuationLabel)}</small>` : ''}
           <small>${item.continuesBefore?'↑ ':''}${escape(item.multiDay ? item.startLabel : item.startTime)}${item.continuesAfter?' ↓':''} · ${escape(label)}</small><strong>${escape(title)}</strong>
-          ${item.multiDay ? `<small>${escape(item.endLabel)}</small>` : ''}</button>`;
+          ${item.multiDay ? `<small>${escape(item.endLabel)}</small></span>` : ''}</button>`;
       }).join('')}</div>`;
     }).join('');
     track.dataset.items = '';
