@@ -39,6 +39,17 @@ def tap_node(node):
     adb("shell", "input", "tap", (left + right) // 2, (top + bottom) // 2)
 
 
+def recover_launcher(nodes):
+    stuck = ("Pixel Launcher isn't responding", "Quickstep isn't responding")
+    if not any(node.get("text") in stuck for node in nodes):
+        return False
+    close = next((node for node in nodes if node.get("text") == "Close app"), None)
+    if close is None:
+        return False
+    tap_node(close)
+    return True
+
+
 def tap_text(label, scroll=False):
     for _ in range(4 if scroll else 1):
         nodes = visible_nodes()
@@ -74,12 +85,8 @@ def main():
             break
         if attempt in (8, 20):
             try:
-                nodes = visible_nodes()
-                if any("Quickstep" in (node.get("text") or "") and
-                       "isn't responding" in (node.get("text") or "") for node in nodes):
-                    close = next((node for node in nodes if node.get("text") == "Close app"), None)
-                    if close is not None:
-                        tap_node(close)
+                if recover_launcher(visible_nodes()):
+                    continue
             except (subprocess.CalledProcessError, ET.ParseError):
                 pass
             launch(fixture)
@@ -134,10 +141,28 @@ def main():
     print("PASS day swipe, long press, Station and appointment selection, edit and immediate scrolling", flush=True)
 
     launch(week_fixture)
-    time.sleep(3)
+    for _ in range(10):
+        try:
+            nodes = visible_nodes()
+            if recover_launcher(nodes):
+                continue
+            if any(node.get("text") == "Calendar (Week)" for node in nodes):
+                break
+        except (subprocess.CalledProcessError, ET.ParseError):
+            pass
+        time.sleep(1)
+    else:
+        screenshot().save("artifacts/weekly-fixture-failed.png")
+        raise AssertionError("Weekly calendar fixture did not load")
     weekly = Path("artifacts/weekly.png")
     screenshot().save(weekly)
-    subprocess.run([sys.executable, "scripts/test_native_calendar_swipe.py", weekly], check=True)
+    panes = [node for node in nodes
+             if node.get("class") == "android.widget.HorizontalScrollView" and node.get("scrollable") == "true"]
+    assert panes, "Week timeline must expose a scrollable horizontal viewport"
+    left, top, right, bottom = map(int, re.findall(r"\d+", panes[0].get("bounds")))
+    y = top + (bottom - top) // 3
+    subprocess.run([sys.executable, "scripts/test_native_calendar_swipe.py", weekly,
+                    str(right - (right - left) // 8), str(left + (right - left) // 6), str(y)], check=True)
 
 
 if __name__ == "__main__":

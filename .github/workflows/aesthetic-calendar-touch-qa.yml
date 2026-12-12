@@ -1,7 +1,7 @@
 name: A+ Esthetic calendar touch regression
 on:
   push:
-    branches: [fix/native-calendar-touch, release/esthetic-calendar-touch-b75]
+    branches: [fix/native-calendar-touch, release/esthetic-calendar-touch-b75, qa/esthetic-calendar-emulator-stability]
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,6 +21,7 @@ jobs:
           python3 scripts/test_native_calendar_colors.py
           node --test scripts/test-mobile-lifecycle.js scripts/test-android-system-back.js
   ios:
+    if: github.ref_name != 'qa/esthetic-calendar-emulator-stability'
     runs-on: macos-26
     timeout-minutes: 55
     steps:
@@ -127,5 +128,5 @@ jobs:
           name: a-esthetic-android-1.0.68-build75-QA
           path: |
             artifacts/a-esthetic-b75-debug.apk
-            artifacts/android-calendar-startup-failed.png
+            artifacts/*.png
           if-no-files-found: warn
