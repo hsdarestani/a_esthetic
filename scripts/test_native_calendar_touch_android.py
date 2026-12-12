@@ -53,6 +53,17 @@ def tap_text(label, scroll=False):
                          f"{[node.get('text') for node in nodes if node.get('text')]}")
 
 
+def wait_for_calendar_focus(package="de.aplusesthetic.app"):
+    for _ in range(20):
+        focus=adb("shell","dumpsys","window").decode()
+        focused=[line.strip() for line in focus.splitlines() if "mCurrentFocus" in line]
+        if any(package in line for line in focused):
+            time.sleep(2)
+            return
+        time.sleep(.5)
+    raise AssertionError(f"Calendar never became the focused window: {focused}")
+
+
 def main():
     apk, fixture, week_fixture, *interval_fixtures = map(Path, sys.argv[1:])
     package = "de.aplusesthetic.app"
@@ -92,14 +103,7 @@ def main():
         raise AssertionError("Native Station fixture did not load")
     # A frame can be visible before the dialog becomes the focused input
     # window, particularly while Google APIs emulator boot jobs settle.
-    for _ in range(20):
-        focus=adb("shell","dumpsys","window").decode()
-        focused=[line.strip() for line in focus.splitlines() if "mCurrentFocus" in line]
-        if any(package in line for line in focused):break
-        time.sleep(.5)
-    else:
-        raise AssertionError(f"Calendar never became the focused window: {focused}")
-    time.sleep(2)
+    wait_for_calendar_focus(package)
     before=screenshot()
     station_rows=[row for row in range(height) if before.getpixel((x_station,row)) == (227,171,91)]
     assert len(station_rows)>height//3, "Station fixture lost before gesture"
@@ -168,7 +172,7 @@ def main():
     print("PASS day swipe, long press, Station and appointment selection, edit and immediate scrolling", flush=True)
 
     launch(week_fixture)
-    time.sleep(3)
+    wait_for_calendar_focus(package)
     weekly = Path("artifacts/weekly.png")
     screenshot().save(weekly)
     subprocess.run([sys.executable, "scripts/test_native_calendar_swipe.py", weekly], check=True)
@@ -185,14 +189,29 @@ def main():
         else:
             day1.save("artifacts/android-station-failed.png")
             raise AssertionError("Multi-day Station fixture did not load")
-        day1.save("artifacts/android-station-day1.png")
+        wait_for_calendar_focus(package)
+        screenshot().save("artifacts/android-station-day1.png")
         adb("logcat", "-c")
-        swipe(width*3//4, rows[len(rows)//2], -width//3, 0, 280)
-        assert actions()==["day-next"], actions()
+        # After relaunch Android can lose a synthetic input before focus has
+        # settled. Verify the exact action, not the number of adb commands.
+        for attempt in range(3):
+            swipe(width*3//4, rows[len(rows)//2], -width//3, 0, 280)
+            for _ in range(10):
+                received=actions()
+                if received:break
+                time.sleep(.2)
+            if received:break
+        assert received==["day-next"], received
         time.sleep(.5)
         screenshot().save("artifacts/android-station-day2.png")
-        adb("shell", "input", "tap", width//2, rows[len(rows)//3])
-        assert actions()[-1]=="block-info:90", actions()
+        for _ in range(3):
+            adb("shell", "input", "tap", width//2, rows[len(rows)//3])
+            for _ in range(10):
+                received=actions()
+                if len(received)>1:break
+                time.sleep(.2)
+            if len(received)>1:break
+        assert received==["day-next","block-info:90"], received
         for _ in range(8):
             nodes=visible_nodes()
             labels=" ".join(n.get("text","")+" "+n.get("content-desc","") for n in nodes)
