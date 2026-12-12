@@ -28,14 +28,21 @@ def actions():
     return re.findall(r"APlusCalendarQA\s*:\s*ACTION (.+)", logs)
 
 
-def tap_text(label):
-    adb("shell", "uiautomator", "dump", "/sdcard/calendar-touch.xml")
-    root = ET.fromstring(adb("exec-out", "cat", "/sdcard/calendar-touch.xml"))
-    node = next((node for node in root.iter("node")
-                 if label in (node.get("text"), node.get("content-desc"))), None)
-    assert node is not None, f"Missing native control {label}"
-    left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
-    adb("shell", "input", "tap", (left + right) // 2, (top + bottom) // 2)
+def tap_text(label, scroll=False):
+    for _ in range(4 if scroll else 1):
+        adb("shell", "uiautomator", "dump", "/sdcard/calendar-touch.xml")
+        root = ET.fromstring(adb("exec-out", "cat", "/sdcard/calendar-touch.xml"))
+        nodes = list(root.iter("node"))
+        for node in nodes:
+            if label in (node.get("text"), node.get("content-desc")):
+                left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
+                adb("shell", "input", "tap", (left + right) // 2, (top + bottom) // 2)
+                return
+        if scroll:
+            width, height = screenshot().size
+            swipe(width // 2, height * 3 // 4, 0, -(height // 3), 300)
+    raise AssertionError(f"Missing native control {label}; visible text: "
+                         f"{[node.get('text') for node in nodes if node.get('text')]}")
 
 
 def main():
@@ -99,7 +106,7 @@ def main():
     assert actions()[-2:] == ["block-info:90", "calendar"], actions()
     adb("shell", "input", "tap", x_appointment, y_appointment)
     assert actions()[-1].startswith("appointment:"), actions()
-    tap_text("Edit")
+    tap_text("Edit", scroll=True)
     assert actions()[-1] == "edit-appointment", actions()
     tap_text("×")
     swipe(x_appointment, y_appointment, 0, -distance, 170)
