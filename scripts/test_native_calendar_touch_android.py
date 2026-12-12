@@ -28,15 +28,23 @@ def actions():
     return re.findall(r"APlusCalendarQA\s*:\s*ACTION (.+)", logs)
 
 
+def visible_nodes():
+    adb("shell", "uiautomator", "dump", "/sdcard/calendar-touch.xml")
+    root = ET.fromstring(adb("exec-out", "cat", "/sdcard/calendar-touch.xml"))
+    return list(root.iter("node"))
+
+
+def tap_node(node):
+    left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
+    adb("shell", "input", "tap", (left + right) // 2, (top + bottom) // 2)
+
+
 def tap_text(label, scroll=False):
     for _ in range(4 if scroll else 1):
-        adb("shell", "uiautomator", "dump", "/sdcard/calendar-touch.xml")
-        root = ET.fromstring(adb("exec-out", "cat", "/sdcard/calendar-touch.xml"))
-        nodes = list(root.iter("node"))
+        nodes = visible_nodes()
         for node in nodes:
             if label in (node.get("text"), node.get("content-desc")):
-                left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
-                adb("shell", "input", "tap", (left + right) // 2, (top + bottom) // 2)
+                tap_node(node)
                 return
         if scroll:
             width, height = screenshot().size
@@ -57,15 +65,27 @@ def main():
             "--es", "APLUS_NATIVE_QA_FIXTURE", payload)
 
     launch(fixture)
-    for _ in range(25):
+    for attempt in range(36):
         before = screenshot()
         width, height = before.size
         x_station, x_appointment = int(width * .32), int(width * .77)
         station_rows = [y for y in range(height) if before.getpixel((x_station, y)) == (227, 171, 91)]
         if len(station_rows) > height // 3:
             break
+        if attempt in (8, 20):
+            try:
+                nodes = visible_nodes()
+                if any("Quickstep" in (node.get("text") or "") and
+                       "isn't responding" in (node.get("text") or "") for node in nodes):
+                    close = next((node for node in nodes if node.get("text") == "Close app"), None)
+                    if close is not None:
+                        tap_node(close)
+            except (subprocess.CalledProcessError, ET.ParseError):
+                pass
+            launch(fixture)
         time.sleep(1)
     else:
+        before.save("artifacts/android-calendar-startup-failed.png")
         raise AssertionError("Native Station fixture did not load")
     y = (station_rows[0] + station_rows[-1]) // 2
     blue_rows = [row for row in range(y - 20, y + 20)

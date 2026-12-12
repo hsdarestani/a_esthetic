@@ -121,7 +121,10 @@ jobs:
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect
           script: python3 scripts/test_native_calendar_touch_android.py artifacts/a-esthetic-b75-debug.apk qa-fixtures/02c-calendar-touch.json qa-fixtures/02b-calendar-week.json
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: a-esthetic-android-1.0.68-build75-QA
-          path: artifacts/a-esthetic-b75-debug.apk
-          if-no-files-found: error
+          path: |
+            artifacts/a-esthetic-b75-debug.apk
+            artifacts/android-calendar-startup-failed.png
+          if-no-files-found: warn
