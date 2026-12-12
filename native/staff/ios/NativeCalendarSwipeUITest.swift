@@ -124,8 +124,11 @@ final class NativeCalendarSwipeUITest: XCTestCase {
         drag(stationPoint, x:0, y:-125)
         assertCalendar("Scroll immediately after closing the Station sheet")
         appointmentPoint.tap()
-        XCTAssertTrue(app.buttons["Edit"].firstMatch.exists, "A single appointment tap must open its actions")
-        app.buttons["Edit"].firstMatch.tap()
+        XCTAssertTrue(close.exists, "A single appointment tap must open its details")
+        let edit = app.buttons["Edit"].firstMatch
+        for _ in 0..<3 where !edit.isHittable { app.swipeUp() }
+        XCTAssertTrue(edit.isHittable, "The appointment sheet must allow editing")
+        edit.tap()
         XCTAssertTrue(app.descendants(matching:.any)["Edit appointment"].firstMatch.exists)
         close.tap()
         drag(appointmentPoint, x:0, y:-100)
