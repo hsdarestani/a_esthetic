@@ -297,182 +297,376 @@ final class NativeStaffV3Calendar {
             number.setGravity(Gravity.CENTER);
             if(highlighted)number.setBackground(oval(PINK));
             LinearLayout.LayoutParams numberParams=lp(d(33),d(33));
-       …22965 tokens truncated… guard let url = urls.first else { call.resolve(["cancelled": true]); return }
-            DispatchQueue.global(qos: .userInitiated).async {
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                do {
-                    let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                    guard size > 0, size <= 6 * 1024 * 1024 else { call.reject("File exceeds 6 MB"); return }
-                    let data = try Data(contentsOf: url)
-                    guard data.count <= 6 * 1024 * 1024, data.starts(with: Data("%PDF-".utf8)) else {
-                        call.reject("Invalid PDF"); return
+            numberParams.gravity=Gravity.CENTER;
+            cell.addView(number,numberParams);
+            cell.setContentDescription(formatted(date,"EEEE dd MMMM yyyy"));
+            cell.setOnClickListener(v->{if(!selectedDate().equals(date))
+                fadeNavigate("date:"+date,date.compareTo(selectedDate())>0?1:-1);});
+            dates.addView(cell,new LinearLayout.LayoutParams(0,d(60),1));
+        }
+        strip.addView(dates,new LinearLayout.LayoutParams(-1,d(60)));
+        strip.setOnSwipe(direction->navigate(direction>0?"week-next":"week-prev",direction,strip));
+        page.addView(strip,lp(-1,d(60)));
+    }
+    private void buildTimeline(LinearLayout page){
+        LinearLayout pane=horizontal();
+        LinearLayout fixedRuler=vertical();
+        TextView blank=text("",11,INK,false);
+        blank.setBackgroundColor(Color.WHITE);
+        fixedRuler.addView(blank,lp(rulerWidth,d(39)));
+        FrameLayout rulerViewport=new FrameLayout(ctx);
+        rulerViewport.setClipChildren(true);
+        rulerViewport.setClipToPadding(true);
+        RulerView ruler=new RulerView(ctx);
+        rulerViewport.addView(ruler,new FrameLayout.LayoutParams(rulerWidth,(hourEnd-hourStart)*hourHeight));
+        fixedRuler.addView(rulerViewport,new LinearLayout.LayoutParams(rulerWidth,0,1));
+        pane.addView(fixedRuler,new LinearLayout.LayoutParams(rulerWidth,-1));
+        HorizontalScrollView horizontal=new HorizontalScrollView(ctx) {
+            @Override public boolean onInterceptTouchEvent(MotionEvent event) {
+                // A one-column day grid uses a native follow-finger date swipe;
+                // it must not be stolen by a non-scrollable horizontal container.
+                if("day".equals(mode()))return false;
+                return super.onInterceptTouchEvent(event);
+            }
+            @Override public boolean onTouchEvent(MotionEvent event) {
+                return !"day".equals(mode()) && super.onTouchEvent(event);
+            }
+        };
+        horizontal.setHorizontalScrollBarEnabled(false);
+        horizontal.setFillViewport(true);
+        horizontalScroll=horizontal;
+        LinearLayout inner=vertical();
+        JSONArray cols=array("columns");
+        int screenWidth=ctx.getResources().getDisplayMetrics().widthPixels;
+        int colWidth="day".equals(mode())?Math.max(d(190),screenWidth-rulerWidth):d(165);
+        int wholeWidth=cols.length()*colWidth;
+        LinearLayout heading=horizontal();
+        for(int i=0;i<cols.length();i++){
+            JSONObject col=at(cols,i);
+            String label="week".equals(mode())?formatted(str(col,"date"),"EEE dd.MM")
+                : "day".equals(mode())?formatted(selectedDate(),"EEEE, dd.MM.yyyy")
+                :str(col,"title");
+            TextView v=text(label,12,INK,true);
+            v.setGravity(Gravity.CENTER);
+            heading.addView(v,lp(colWidth,d(39)));
+        }
+        inner.addView(heading,lp(wholeWidth,d(39)));
+        ScrollView vertical=new ScrollView(ctx);
+        verticalScroll=vertical;
+        vertical.setFillViewport(false);
+        vertical.setVerticalScrollBarEnabled(false);
+        LinearLayout grid=horizontal();
+        grid.setGravity(Gravity.TOP);
+        for(int i=0;i<cols.length();i++){
+            final int index=i;
+            JSONObject col=at(cols,i);
+            TimeColumn view=new TimeColumn(ctx,index,col);
+            grid.addView(view,lp(colWidth,(hourEnd-hourStart)*hourHeight));
+        }
+        vertical.addView(grid,new ScrollView.LayoutParams(wholeWidth,(hourEnd-hourStart)*hourHeight));
+        inner.addView(vertical,new LinearLayout.LayoutParams(wholeWidth,0,1));
+        horizontal.addView(inner,new HorizontalScrollView.LayoutParams(wholeWidth,-1));
+        // Stationary left sibling. Only the grid's vertical scroll moves the
+        // hour labels; horizontal motion cannot affect the ruler's x position.
+        vertical.setOnScrollChangeListener((view,x,y,oldX,oldY)->ruler.setTranslationY(-y));
+        pane.addView(horizontal,new LinearLayout.LayoutParams(0,-1,1));
+        page.addView(pane,new LinearLayout.LayoutParams(-1,0,1));
+        animatedPage=horizontal;
+    }
+    private void showModePicker(){
+        String[] names={t("Tagesansicht","Day view"),t("Woche","Week"),
+            t("Behandler","Provider"),t("Behandlung","Service")};
+        String[] ids={"day","week","provider","service"};
+        showPopup(new AlertDialog.Builder(ctx)
+            .setTitle(t("Kalenderansicht","Calendar view"))
+            .setItems(names,(d,index)->fire("cal-mode:"+ids[index]))
+            .setNegativeButton(t("Abbrechen","Cancel"),null).create());
+    }
+    private void showNavigation(){
+        String[] labels={t("Übersicht","Home"),t("Kalender","Calendar"),
+            t("Patienten","Patients"),t("Einstellungen","Settings")};
+        String[] ids={"home","calendar","patients","settings"};
+        showPopup(new AlertDialog.Builder(ctx).setTitle("A+ ESTHETIC")
+            .setItems(labels,(d,index)->fire(ids[index]))
+            .setNegativeButton(t("Schließen","Close"),null).create());
+    }
+    private void showFilters(){
+        String[] names={t("Behandler","Provider"),t("Behandlung","Service"),
+            t("Heute","Today"),t("Arbeitszeiten","Availability")};
+        showPopup(new AlertDialog.Builder(ctx).setTitle(t("Filter","Filter"))
+            .setItems(names,(d,which)->{
+                if(which==2){fire("cal-today");return;}
+                if(which==3){fire("availability");return;}
+                boolean provider=which==0;
+                JSONArray choices=array(provider?"providers":"services");
+                String[] labels=new String[choices.length()+1];
+                String[] ids=new String[labels.length];
+                labels[0]=t("Alle","All");ids[0]="all";
+                for(int i=0;i<choices.length();i++){
+                    JSONObject row=at(choices,i);
+                    labels[i+1]=str(row,"label");ids[i+1]=str(row,"id");
+                }
+                showPopup(new AlertDialog.Builder(ctx).setTitle(names[which])
+                    .setItems(labels,(dialog,index)->fire((provider?"cal-provider:":"cal-service:")+ids[index]))
+                    .setNegativeButton(t("Abbrechen","Cancel"),null).create());
+            }).setNegativeButton(t("Fertig","Done"),null).create());
+    }
+    private void showPopup(Dialog popup){trackDialog.accept(popup);popup.show();}
+    private void showCreationMenu(){
+        String[] names={t("Termin buchen","Add booking"),t("Notiz / Sperrzeit","Note / Block"),
+            t("Arbeitszeiten","Availability")};
+        String[] ids={"new-appointment","new-block","availability"};
+        String[] descriptions={t("Neue Buchung erstellen","Create a booking"),t("Kalenderzeit reservieren","Reserve calendar time"),t("Verfügbarkeit bearbeiten","Edit availability")};
+        String[] glyphs={"+","▤","◷"}; int[] colors={PINK,BLUE,NAVY};
+        Dialog menu=new Dialog(ctx);menu.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout panel=new LinearLayout(ctx);panel.setOrientation(LinearLayout.VERTICAL);panel.setBackgroundColor(Color.WHITE);
+        LinearLayout header=new LinearLayout(ctx);header.setGravity(Gravity.CENTER_VERTICAL);header.setBackgroundColor(NAVY);header.setPadding(d(16),0,d(8),0);
+        TextView title=text(t("Hinzufügen","Add"),17,Color.WHITE,true);header.addView(title,new LinearLayout.LayoutParams(0,d(50),1));title.setGravity(Gravity.CENTER_VERTICAL);
+        TextView close=text("×",25,Color.WHITE,false);close.setGravity(Gravity.CENTER);close.setContentDescription(t("Schließen","Close"));close.setOnClickListener(v->menu.dismiss());header.addView(close,lp(d(44),d(50)));panel.addView(header);
+        for(int i=0;i<ids.length;i++){
+            final String id=ids[i];LinearLayout entry=new LinearLayout(ctx);entry.setGravity(Gravity.CENTER_VERTICAL);entry.setPadding(d(14),d(12),d(14),d(12));
+            TextView glyph=text(glyphs[i],23,Color.WHITE,true);glyph.setGravity(Gravity.CENTER);GradientDrawable tile=new GradientDrawable();tile.setColor(colors[i]);tile.setCornerRadius(d(9));glyph.setBackground(tile);entry.addView(glyph,lp(d(42),d(42)));
+            LinearLayout copy=new LinearLayout(ctx);copy.setOrientation(LinearLayout.VERTICAL);copy.setPadding(d(14),0,d(8),0);copy.addView(text(names[i],16,INK,true));copy.addView(text(descriptions[i],12,MUTED,false));entry.addView(copy,new LinearLayout.LayoutParams(0,-2,1));entry.addView(text("›",22,MUTED,false));
+            entry.setOnClickListener(v->{menu.dismiss();fire(id);});entry.setFocusable(true);panel.addView(entry,lp(-1,-2));
+            if(i<ids.length-1){View line=new View(ctx);line.setBackgroundColor(LINES);panel.addView(line,lp(-1,d(1)));}
+        }
+        menu.setContentView(panel);showPopup(menu);Window window=menu.getWindow();if(window!=null){window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));window.setLayout(Math.min(d(360),ctx.getResources().getDisplayMetrics().widthPixels-d(32)),-2);window.setGravity(Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);android.view.WindowManager.LayoutParams attrs=window.getAttributes();attrs.y=d(18);window.setAttributes(attrs);}
+    }
+
+    private final class RulerView extends View {
+        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        RulerView(Context ctx){super(ctx);setBackgroundColor(RULER);}
+        @Override protected void onDraw(Canvas canvas){
+            super.onDraw(canvas);
+            paint.setColor(MUTED);paint.setTextSize(d(10));paint.setTypeface(Typeface.DEFAULT);
+            paint.setTextAlign(Paint.Align.RIGHT);
+            for(int hour=hourStart;hour<hourEnd;hour++){
+                float y=(hour-hourStart)*hourHeight;
+                canvas.drawText(String.format(Locale.ROOT,"%02d:00",hour),getWidth()-d(7),y+d(12),paint);
+            }
+        }
+    }
+    private final class TimeColumn extends View {
+        private final int index;
+        private final JSONObject column;
+        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final ArrayList<TouchTarget> hitTargets=new ArrayList<>();
+        private final int tapSlop;
+        private float downX,downY;
+        private boolean draggingHorizontal;
+        private boolean tapCandidate;
+        private String downAction;
+        TimeColumn(Context context,int index,JSONObject column){
+            super(context);
+            this.index=index;this.column=column;
+            tapSlop=Math.min(d(8),ViewConfiguration.get(context).getScaledTouchSlop());
+            setLayerType(View.LAYER_TYPE_SOFTWARE,null);
+            setBackgroundColor(Color.WHITE);
+            setClickable(true);
+            setContentDescription(t("Zeitplan","Schedule"));
+        }
+        private float yFor(int min){return ((float)min-hourStart*60)*hourHeight/60f;}
+        private int minute(JSONObject row,String key){return row.optInt(key,0);}
+        private void fill(Canvas c,int color,float left,float top,float right,float bottom,float radius){
+            paint.setColor(color);paint.setStyle(Paint.Style.FILL);
+            c.drawRoundRect(new RectF(left,top,right,bottom),radius,radius,paint);
+        }
+        private void label(Canvas c,String value,float x,float y,float maxWidth,float size,boolean bold,int maxLines,int textColor){
+            if(value==null||value.isEmpty())return;
+            paint.setColor(textColor);paint.setTypeface(bold?Typeface.create("sans-serif-medium",Typeface.NORMAL):Typeface.DEFAULT);
+            paint.setTextSize(d(size));paint.setTextAlign(Paint.Align.LEFT);
+            // Avoid overflowing neighboring lanes; truncate by measured glyph width.
+            String[] words=value.replace('\n',' ').split("\\s+");
+            String line="";int lines=0;
+            for(String word:words){
+                String next=line.isEmpty()?word:line+" "+word;
+                if(paint.measureText(next)>Math.max(15,maxWidth)&&!line.isEmpty()){
+                    paint.setTextScaleX(Math.min(1f,Math.max(1,maxWidth)/Math.max(1,paint.measureText(line))));c.drawText(line,x,y+lines*d(size+3),paint);paint.setTextScaleX(1f);
+                    lines++;line=word;
+                    if(lines>=maxLines)return;
+                }else line=next;
+            }
+            if(lines<maxLines){paint.setTextScaleX(Math.min(1f,Math.max(1,maxWidth)/Math.max(1,paint.measureText(line))));c.drawText(line,x,y+lines*d(size+3),paint);paint.setTextScaleX(1f);}
+        }
+        @Override protected void onDraw(Canvas canvas){
+            super.onDraw(canvas);
+            hitTargets.clear();
+            float w=getWidth();
+            for(int hour=0;hour<=hourEnd-hourStart;hour++){
+                float y=hour*hourHeight;
+                paint.setColor(LINES);paint.setStrokeWidth(d(.65f));
+                canvas.drawLine(0,y,w,y,paint);
+            }
+            for(int quarter=1;quarter<(hourEnd-hourStart)*4;quarter++){
+                paint.setColor(Color.argb(85,200,208,216));
+                canvas.drawLine(0,quarter*hourHeight/4f,w,quarter*hourHeight/4f,paint);
+            }
+            JSONArray available=array("bands");
+            for(int i=0;i<available.length();i++){
+                JSONObject b=at(available,i);
+                if(b.optInt("column",-1)!=index)continue;
+                float start=yFor(b.optInt("lower")),end=yFor(b.optInt("upper"));
+                fill(canvas,PALE,0,start,w,end,0);
+            }
+            JSONArray all=array("events");
+            for(int i=0;i<all.length();i++){
+                JSONObject event=at(all,i);
+                if(event.optInt("column",-1)!=index)continue;
+                int start=event.optInt("lower"),end=event.optInt("upper");
+                float y=yFor(start);
+                float h=Math.max(1f,yFor(end)-y);
+                int lanes=Math.max(1,event.optInt("lanes",1));
+                int lane=event.optInt("lane",0);
+                float laneWidth=w/lanes;
+                float left=lane*laneWidth+d(1);
+                float right=(lane+1)*laneWidth-d(1);
+                String kind=str(event,"kind");
+                boolean isAppointment="appointment".equals(kind);
+                int color=isAppointment?APPOINTMENT_BLUE:AMBER;
+                int textColor=isAppointment?Color.WHITE:INK;
+                if("note".equals(kind))color=Color.rgb(255,214,133);
+                if("block".equals(kind))color=Color.rgb(227,171,91);
+                fill(canvas,color,left,y+1,right,y+h-1,d(2));
+                String title=str(event,"title");
+                String detail=str(event,"detail");
+                String time=str(event,"start")+" – "+str(event,"end");
+                String displayTitle=isAppointment&&!detail.isEmpty()?title+" / "+detail:title;
+                float tx=left+d(5),labelWidth=right-left-d(10);
+                // Paint strictly within the actual time interval, including short and adjacent bookings.
+                int saved=canvas.save();
+                canvas.clipRect(left+1,y+1,right-1,y+h-1);
+                if(h>=d(14))label(canvas,displayTitle,tx,y+d(13),labelWidth,11,true,h>=d(39)?2:1,textColor);
+                if(h>=d(55))label(canvas,time,tx,y+h-d(7),labelWidth,10,false,1,textColor);
+                canvas.restoreToCount(saved);
+                String id=str(event,"id");
+                if(!id.isEmpty())hitTargets.add(new TouchTarget(new RectF(left,y,right,y+h),id));
+            }
+            paint.setColor(LINES);canvas.drawLine(0,0,0,getHeight(),paint);
+        }
+        private boolean isTapPosition(float x,float y){
+            float dx=x-downX,dy=y-downY;
+            return dx*dx+dy*dy<tapSlop*tapSlop;
+        }
+        private String actionAt(float x,float y){
+            if(x<0||x>=getWidth()||y<0||y>=getHeight())return "";
+            // The last drawn entry is on top if intervals overlap.
+            for(int i=hitTargets.size()-1;i>=0;i--){
+                TouchTarget target=hitTargets.get(i);
+                if(target.bounds.contains(x,y))return target.action;
+            }
+            int minutes=hourStart*60+(int)(y/hourHeight*60f);
+            minutes=Math.min(hourEnd*60-30,(minutes/30)*30);
+            String time=String.format(Locale.ROOT,"%02d:%02d",minutes/60,minutes%60);
+            String staff="provider".equals(mode())?str(column,"ref"):selectedProvider();
+            return "slot:"+str(column,"date")+":"+time+":"+staff;
+        }
+        private void endTouch(){
+            if(draggingHorizontal&&"day".equals(mode())){
+                getParent().requestDisallowInterceptTouchEvent(false);
+                animate().translationX(0).setDuration(145).start();
+            }
+            draggingHorizontal=false;
+            tapCandidate=false;
+            downAction=null;
+        }
+        @Override public boolean onTouchEvent(MotionEvent e){
+            switch(e.getActionMasked()){
+                case MotionEvent.ACTION_DOWN:
+                    animate().cancel();
+                    setTranslationX(0);
+                    downX=e.getRawX();downY=e.getRawY();
+                    draggingHorizontal=false;
+                    tapCandidate=true;
+                    downAction=actionAt(e.getX(),e.getY());
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    if(downAction==null)return true;
+                    float dx=e.getRawX()-downX,dy=e.getRawY()-downY;
+                    if(tapCandidate){
+                        // Android may batch a movement away from the origin
+                        // and back together. Losing tap eligibility is final.
+                        float offsetX=e.getRawX()-e.getX(),offsetY=e.getRawY()-e.getY();
+                        for(int i=0;i<e.getHistorySize()&&tapCandidate;i++){
+                            tapCandidate=isTapPosition(e.getHistoricalX(i)+offsetX,e.getHistoricalY(i)+offsetY);
+                        }
+                        tapCandidate=tapCandidate&&isTapPosition(e.getRawX(),e.getRawY());
                     }
-                    call.resolve(["filename": url.lastPathComponent, "base64": data.base64EncodedString()])
-                } catch { call.reject("Unable to read PDF") }
+                    if("day".equals(mode())&&!draggingHorizontal&&Math.abs(dx)>d(14)&&Math.abs(dx)>Math.abs(dy)*1.45f){
+                        draggingHorizontal=true;
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                    }
+                    if(draggingHorizontal){
+                        setTranslationX(Math.max(-d(185),Math.min(d(185),dx)));
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:{
+                    float dx=e.getRawX()-downX,dy=e.getRawY()-downY;
+                    String action="";
+                    if(draggingHorizontal&&Math.abs(dx)>d(60)&&Math.abs(dx)>Math.abs(dy)*1.4f){
+                        action=dx<0?"day-next":"day-prev";
+                    }else if(tapCandidate&&isTapPosition(e.getRawX(),e.getRawY())&&
+                            e.getEventTime()-e.getDownTime()<Math.min(400,ViewConfiguration.getLongPressTimeout())&&
+                            downAction!=null&&downAction.equals(actionAt(e.getX(),e.getY()))){
+                        action=downAction;
+                    }
+                    endTouch();
+                    fire(action);
+                    return true;
+                }
+                case MotionEvent.ACTION_POINTER_DOWN:
+                case MotionEvent.ACTION_CANCEL:
+                    endTouch();
+                    return true;
             }
+            return true;
         }
     }
-    @objc func confirmUpload(_ call: CAPPluginCall) {
-        DispatchQueue.main.async {
-            guard let host = self.availableHost() else { call.reject("Confirmation unavailable"); return }
-            let alert = UIAlertController(title: call.getString("title"), message: call.getString("message"), preferredStyle: .alert)
-            self.confirmationCall = call
-            let finish: (Bool) -> Void = { [weak self, weak alert] confirmed in
-                guard let self, let alert, self.confirmationCall === call else { return }
-                self.confirmationCall = nil
-                self.finishModal(alert) { call.resolve(["confirmed": confirmed]) }
-            }
-            alert.addAction(UIAlertAction(title: call.getString("cancel"), style: .cancel) { _ in finish(false) })
-            alert.addAction(UIAlertAction(title: call.getString("confirm"), style: .default) { _ in finish(true) })
-            self.showModal(alert, on: host)
-        }
+    private static final class TouchTarget{
+        final RectF bounds;final String action;
+        TouchTarget(RectF bounds,String action){this.bounds=bounds;this.action=action;}
     }
-    @objc func previewPDF(_ call: CAPPluginCall) {
-        DispatchQueue.main.async {
-            guard let presenter = self.availableHost(),
-                  let encoded = call.getString("base64"), encoded.count <= 11000000,
-                  let data = Data(base64Encoded: encoded), let document = PDFDocument(data: data) else {
-                call.reject("PDF unavailable"); return
-            }
-            let pdf = PDFView()
-            pdf.document = document
-            pdf.autoScales = true
-            let content = UIViewController()
-            content.view = pdf
-            content.navigationItem.title = call.getString("title") ?? "PDF"
-            let nav = UINavigationController(rootViewController: content)
-            content.navigationItem.leftBarButtonItem = UIBarButtonItem(
-                systemItem: .done, primaryAction: UIAction { [weak self, weak nav] _ in
-                    if let nav { self?.closePreview(nav, call: call) }
-                })
-            nav.modalPresentationStyle = .fullScreen
-            self.previewCall = call
-            self.installBackGesture(on: nav)
-            self.showModal(nav, on: presenter)
-        }
-    }
-    private func closePreview(_ controller: UIViewController, call: CAPPluginCall) {
-        guard previewCall === call else { return }
-        previewCall = nil
-        finishModal(controller) { call.resolve() }
-    }
-    @objc func dismiss(_ call: CAPPluginCall) {
-        DispatchQueue.main.async {
-            self.pickerCall?.resolve(["cancelled": true]); self.pickerCall = nil
-            self.confirmationCall?.resolve(["confirmed": false]); self.confirmationCall = nil
-            self.previewCall?.resolve(); self.previewCall = nil
-            self.state?.replace([:])
-            let presenter = self.host?.presentingViewController
-            self.modal = nil
-            self.host = nil
-            self.state = nil
-            if let presenter { presenter.dismiss(animated: false) { call.resolve() } }
-            else { call.resolve() }
-        }
-    }
-}
-
-class StaffBridgeViewController: CAPBridgeViewController {
-    private var privacyCover: UIView?
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(customerBack(_:)))
-        edge.edges = .left
-        view.addGestureRecognizer(edge)
-        NotificationCenter.default.addObserver(self, selector: #selector(coverBackground(_:)),
-            name: UIApplication.didEnterBackgroundNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(uncoverForeground(_:)),
-            name: UIApplication.willEnterForegroundNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(coverBackground(_:)),
-            name: UIScene.didEnterBackgroundNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(uncoverForeground(_:)),
-            name: UIScene.willEnterForegroundNotification, object: nil)
-    }
-    @objc private func customerBack(_ gesture: UIScreenEdgePanGestureRecognizer) {
-        guard gesture.state == .ended, gesture.translation(in: view).x >= 45, presentedViewController == nil else { return }
-        if view.keyboardLayoutGuide.layoutFrame.height > view.safeAreaInsets.bottom + 1 { view.endEditing(true); return }
-        webView?.evaluateJavaScript("window.APlusNativeBack && window.APlusNativeBack()")
-    }
-    @objc private func coverBackground(_ notification: Notification) {
-        guard let window = viewIfLoaded?.window, privacyCover == nil else { return }
-        if let scene = notification.object as? UIScene, scene !== window.windowScene { return }
-        let cover = UIView(frame: window.bounds)
-        cover.backgroundColor = UIColor(red: 247/255, green: 245/255, blue: 240/255, alpha: 1)
-        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        cover.isAccessibilityElement = false
-        window.addSubview(cover)
-        privacyCover = cover
-    }
-    @objc private func uncoverForeground(_ notification: Notification) {
-        if let scene = notification.object as? UIScene, scene !== viewIfLoaded?.window?.windowScene { return }
-        privacyCover?.removeFromSuperview()
-        privacyCover = nil
-    }
-
-#if DEBUG && targetEnvironment(simulator)
-    private var syntheticQAHost: UIHostingController<StaffNativeScreen>?
-
-    private func showSyntheticFixture() -> Bool {
-        guard syntheticQAHost == nil,
-              let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return false }
-        let file = documents.appendingPathComponent("native-staff-simulator-fixture.json")
-        let ready = documents.appendingPathComponent("native-staff-simulator-ready")
-        let environmentData = ProcessInfo.processInfo.environment["APLUS_NATIVE_QA_FIXTURE"]
-            .flatMap { $0.count < 160000 ? Data(base64Encoded: $0) : nil }
-        guard let data = (try? Data(contentsOf: file, options: .mappedIfSafe)) ?? environmentData,
-              data.count < 160000,
-              let fixture = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let screen = fixture["screen"] as? [String: Any] else { return false }
-        try? FileManager.default.removeItem(at: file)
-        let state = StaffScreenState()
-        state.calendarScreen = fixture["calendar"] as? [String: Any] ?? [:]
-        if let actions = fixture["actions"] as? [String: [String: Any]] {
-            state.send = { [weak state] id, _ in
-                let prefix = id.split(separator: ":", maxSplits: 1).first.map { String($0) + ":*" } ?? ""
-                if let next = actions[id] ?? actions[prefix] { state?.replace(next) }
-            }
-        }
-        state.replace(screen)
-        let host = UIHostingController(rootView: StaffNativeScreen(state: state))
-        host.modalPresentationStyle = .fullScreen
-        syntheticQAHost = host
-        DispatchQueue.main.async { [weak self] in
-            self?.present(host, animated: false) {
-                guard host.viewIfLoaded?.window != nil, let id = fixture["qaId"] as? String else { return }
-                try? id.write(to: ready, atomically: true, encoding: .utf8)
-            }
-        }
-        return true
-    }
-#endif
-    override open func capacitorDidLoad() {
-        super.capacitorDidLoad()
-        bridge?.registerPluginInstance(NativeStaffPlugin())
-        NSLog("APLUS_NATIVE_STAFF_REGISTERED bridge=%@", bridge == nil ? "missing" : "available")
-    }
-#if DEBUG
-    override open func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-#if targetEnvironment(simulator)
-        if showSyntheticFixture() { return }
-#endif
-        // Probe the real Capacitor JS-to-Swift bridge in iOS Simulator before
-        // signing in. No tokens, account identifiers or patient data involved.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in
-            self?.webView?.evaluateJavaScript(
-                "window.APlusNativeStaffProbeResult && window.APlusNativeStaffProbeResult.code || 'PROBE_PENDING'"
-            ) { value, error in
-                if let error = error {
-                    NSLog("APLUS_NATIVE_STAFF_JS_BRIDGE ERROR")
-                } else if let code = value as? String {
-                    NSLog("APLUS_NATIVE_STAFF_JS_BRIDGE %@", code)
-                } else {
-                    NSLog("APLUS_NATIVE_STAFF_JS_BRIDGE UNKNOWN")
+    private final class SwipeStrip extends LinearLayout {
+        interface Swipe{void release(int direction);}
+        private Swipe swipe;
+        private float downX,downY;
+        private boolean sliding;
+        SwipeStrip(Context context){super(context);setOrientation(HORIZONTAL);}
+        void setOnSwipe(Swipe action){swipe=action;}
+        @Override public boolean onInterceptTouchEvent(MotionEvent e){
+            if(e.getActionMasked()==MotionEvent.ACTION_DOWN){
+                downX=e.getRawX();downY=e.getRawY();sliding=false;
+            } else if(e.getActionMasked()==MotionEvent.ACTION_MOVE){
+                if(Math.abs(e.getRawX()-downX)>d(14)&&
+                   Math.abs(e.getRawX()-downX)>Math.abs(e.getRawY()-downY)*1.4f){
+                    sliding=true;return true;
                 }
             }
+            return super.onInterceptTouchEvent(e);
+        }
+        @Override public boolean onTouchEvent(MotionEvent e){
+            if(!sliding)return super.onTouchEvent(e);
+            if(e.getActionMasked()==MotionEvent.ACTION_MOVE){
+                if(getChildCount()>0)setTranslationX(
+                    Math.max(-d(130),Math.min(d(130),e.getRawX()-downX)));
+                return true;
+            }
+            if(e.getActionMasked()==MotionEvent.ACTION_UP){
+                float dx=e.getRawX()-downX;
+                if(Math.abs(dx)>d(55)&&swipe!=null){
+                    if(getChildCount()>0)animate().translationX(0)
+                        .setDuration(175).start();
+                    swipe.release(dx<0?1:-1);
+                }else if(getChildCount()>0){
+                    animate().translationX(0).setDuration(160).start();
+                }
+                sliding=false;return true;
+            }
+            if(e.getActionMasked()==MotionEvent.ACTION_CANCEL){
+                if(getChildCount()>0)animate().translationX(0).setDuration(160).start();
+                sliding=false;return true;
+            }
+            return true;
         }
     }
-#endif
 }
