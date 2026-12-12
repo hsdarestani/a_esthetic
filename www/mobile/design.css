@@ -194,6 +194,12 @@
 .mw-cal-event {position: absolute; z-index: 1; text-align: start; overflow: hidden; padding: 2px 3px 3px 5px; border: 1px solid #becdc0; border-inline-start: 3px solid #557b66; border-radius: 5px; background: #e0ece1; color: #193e2d; cursor: pointer; display: block; line-height: 1.13 !important}
 .mw-cal-event strong,.mw-cal-event small {display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .68rem}
 .mw-cal-event strong {font-size: .78rem}
+.mw-cal-event .mw-cal-continuation {font-weight: 700}
+/* Long entries retain their full geometry but keep their labels at the
+   visible edge of the scrolling calendar rather than vertically centered. */
+.mw-cal-multiday {display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; overflow: clip}
+.mw-cal-interval-copy {position: sticky; top: 2px; display: block; min-width: 0; text-align: start}
+.mw-cal-multiday small {white-space: normal; overflow-wrap: anywhere}
 .mw-cal-block {background: #f2e3c6; border-color: #ddc599; border-inline-start-color: #92713c; color: #523b13}
 .mw-cal-note {background: #e8e5f1; border-color: #d5cce7; border-inline-start-color: #7962a0; color: #3b2c50}
 .mw-fab {width: 49px; height: 49px; border-radius: 50%; background: var(--am-green); border: 0; color: #fff; position: absolute; bottom: 12px; right: 14px; z-index: 3; box-shadow: 0 6px 14px #1e33283b; font-size: 1.9rem !important; cursor: pointer}

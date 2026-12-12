@@ -53,13 +53,27 @@ def tap_text(label, scroll=False):
                          f"{[node.get('text') for node in nodes if node.get('text')]}")
 
 
+def wait_for_calendar_focus(package="de.aplusesthetic.app"):
+    for _ in range(20):
+        focus=adb("shell","dumpsys","window").decode()
+        focused=[line.strip() for line in focus.splitlines() if "mCurrentFocus" in line]
+        if any(package in line for line in focused):
+            time.sleep(2)
+            return
+        time.sleep(.5)
+    raise AssertionError(f"Calendar never became the focused window: {focused}")
+
+
 def main():
-    apk, fixture, week_fixture = map(Path, sys.argv[1:])
+    apk, fixture, week_fixture, *interval_fixtures = map(Path, sys.argv[1:])
     package = "de.aplusesthetic.app"
     adb("install", "-r", apk)
 
     def launch(path):
         payload = base64.b64encode(path.read_bytes()).decode()
+        # adb transports shell commands in a bounded packet. Diagnose size
+        # before invoking adb; never log the full synthetic JSON on failure.
+        assert len(payload)<63000, f"Fixture {path.name} exceeds adb shell argument limit"
         adb("shell", "am", "force-stop", package)
         adb("shell", "am", "start", "-W", "-n", f"{package}/.MainActivity",
             "--es", "APLUS_NATIVE_QA_FIXTURE", payload)
@@ -87,6 +101,12 @@ def main():
     else:
         before.save("artifacts/android-calendar-startup-failed.png")
         raise AssertionError("Native Station fixture did not load")
+    # A frame can be visible before the dialog becomes the focused input
+    # window, particularly while Google APIs emulator boot jobs settle.
+    wait_for_calendar_focus(package)
+    before=screenshot()
+    station_rows=[row for row in range(height) if before.getpixel((x_station,row)) == (227,171,91)]
+    assert len(station_rows)>height//3, "Station fixture lost before gesture"
     y = (station_rows[0] + station_rows[-1]) // 2
     blue_rows = [row for row in range(y - 20, y + 20)
                  if before.getpixel((x_appointment, row)) == (0, 125, 166)]
@@ -94,10 +114,28 @@ def main():
     y_appointment = blue_rows[len(blue_rows) // 2]
     distance = height // 8
     adb("logcat", "-c")
-    swipe(x_station, y, 0, -distance, 550)
-    after = screenshot()
     ruler = (0, station_rows[0] + 5, width // 10, station_rows[-1] - 5)
-    assert ImageChops.difference(before.crop(ruler), after.crop(ruler)).getbbox(), "Timeline did not scroll"
+    before.save("artifacts/android-calendar-before-scroll.png")
+    # If the emulator dropped the first input during dialog focus transition,
+    # retry at most twice. None of these attempts may open a calendar item.
+    # Count only a swipe with observed ruler motion as gesture 1 of 50.
+    for attempt in range(3):
+        swipe(x_station, y, 0, -distance, 550)
+        for _ in range(15):
+            after = screenshot()
+            if ImageChops.difference(before.crop(ruler), after.crop(ruler)).getbbox():
+                break
+            time.sleep(.2)
+        assert not actions(), f"Scroll attempt selected entry: {actions()}"
+        if ImageChops.difference(before.crop(ruler), after.crop(ruler)).getbbox():
+            break
+        print("NO_MOTION_ATTEMPT",attempt+1,flush=True)
+        print(adb("logcat","-d","-s","APlusCalendarQA:I","*:S").decode()[-3500:],flush=True)
+        time.sleep(1)
+    else:
+        after.save("artifacts/android-calendar-scroll-failed.png")
+        raise AssertionError("Timeline did not scroll after focused input attempts")
+    after.save("artifacts/android-calendar-after-scroll.png")
     swipe(x_appointment, y_appointment, 0, distance, 100)
     for index in range(48):
         x, start = (x_station, y) if index % 2 == 0 else (x_appointment, y_appointment)
@@ -134,10 +172,56 @@ def main():
     print("PASS day swipe, long press, Station and appointment selection, edit and immediate scrolling", flush=True)
 
     launch(week_fixture)
-    time.sleep(3)
+    wait_for_calendar_focus(package)
     weekly = Path("artifacts/weekly.png")
     screenshot().save(weekly)
     subprocess.run([sys.executable, "scripts/test_native_calendar_swipe.py", weekly], check=True)
+
+    if interval_fixtures:
+        launch(interval_fixtures[0])
+        for _ in range(30):
+            day1 = screenshot()
+            width, height = day1.size
+            rows = [y for y in range(height) if day1.getpixel((width//2,y)) == (227,171,91)]
+            if len(rows) > height//3:
+                break
+            time.sleep(1)
+        else:
+            day1.save("artifacts/android-station-failed.png")
+            raise AssertionError("Multi-day Station fixture did not load")
+        wait_for_calendar_focus(package)
+        screenshot().save("artifacts/android-station-day1.png")
+        adb("logcat", "-c")
+        # After relaunch Android can lose a synthetic input before focus has
+        # settled. Verify the exact action, not the number of adb commands.
+        for attempt in range(3):
+            swipe(width*3//4, rows[len(rows)//2], -width//3, 0, 280)
+            for _ in range(10):
+                received=actions()
+                if received:break
+                time.sleep(.2)
+            if received:break
+        assert received==["day-next"], received
+        time.sleep(.5)
+        screenshot().save("artifacts/android-station-day2.png")
+        for _ in range(3):
+            adb("shell", "input", "tap", width//2, rows[len(rows)//3])
+            for _ in range(10):
+                received=actions()
+                if len(received)>1:break
+                time.sleep(.2)
+            if len(received)>1:break
+        assert received==["day-next","block-info:90"], received
+        for _ in range(8):
+            nodes=visible_nodes()
+            labels=" ".join(n.get("text","")+" "+n.get("content-desc","") for n in nodes)
+            if "14.12.2026 10:00" in labels and "15.12.2026 17:00" in labels:
+                break
+            time.sleep(.25)
+        else:
+            raise AssertionError("Station detail omits an endpoint")
+        screenshot().save("artifacts/android-station-details.png")
+        print("PASS Android multi-day Station day switch and German full interval", flush=True)
 
 
 if __name__ == "__main__":

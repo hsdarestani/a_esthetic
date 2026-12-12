@@ -73,7 +73,6 @@ final class NativeCalendarSwipeUITest: XCTestCase {
         XCTAssertTrue(station.exists, "The Station block must remain accessible as a button")
         let close = app.buttons["Close"].firstMatch
         let ruler = app.staticTexts["calendar-ruler-time-14"].firstMatch
-        let initialRulerY = ruler.frame.minY
         let viewport = scroll.frame
         let origin = app.coordinate(withNormalizedOffset: .zero)
         func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
@@ -92,9 +91,21 @@ final class NativeCalendarSwipeUITest: XCTestCase {
             XCTAssertTrue(heading.exists, description)
         }
 
-        drag(stationPoint, x:0, y:-145, velocity:.slow)
-        assertCalendar("Slow scroll starting on Station")
-        XCTAssertLessThan(ruler.frame.minY, initialRulerY - 30, "The timeline must actually scroll")
+        // Some hosted simulator launches accept a gesture without delivering
+        // enough pan motion to the scroll owner. Count only a measured first
+        // scroll; every attempt must still leave the entry sheet closed.
+        var firstScrollMoved = false
+        for attempt in 1...3 {
+            let beforeY = ruler.frame.minY
+            drag(stationPoint, x:0, y:-145, velocity:.slow)
+            assertCalendar("Slow scroll starting on Station, attempt \(attempt)")
+            if ruler.frame.minY < beforeY - 30 {
+                firstScrollMoved = true
+                break
+            }
+            print("IOS_NO_MOTION_ATTEMPT \(attempt)")
+        }
+        XCTAssertTrue(firstScrollMoved, "The timeline must actually scroll during a measured gesture")
         drag(appointmentPoint, x:0, y:145, velocity:.fast)
         assertCalendar("Fast scroll starting on an appointment")
         for index in 2..<50 {
@@ -134,6 +145,31 @@ final class NativeCalendarSwipeUITest: XCTestCase {
         drag(appointmentPoint, x:0, y:-100)
         assertCalendar("Scroll immediately after closing the edit form")
         print("PASS 50 iOS Simulator calendar scrolls with zero unintended openings")
+    }
+
+    func testMultiDayStationDetailsAndContinuation() throws {
+        continueAfterFailure = false
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "02d-calendar-interval", withExtension: "json"))
+        let app = XCUIApplication()
+        app.launchEnvironment["APLUS_NATIVE_QA_FIXTURE"] = try Data(contentsOf: fixture).base64EncodedString()
+        app.launch()
+        let station = app.buttons["calendar-event-block-info:90"].firstMatch
+        XCTAssertTrue(station.waitForExistence(timeout: 15))
+        XCTAssertTrue(station.label.contains("14.12.2026 10:00"))
+        XCTAssertTrue(station.label.contains("15.12.2026 17:00"))
+        XCTAssertTrue(station.label.contains("Weiter"))
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "Station-day-1"; capture.lifetime = .keepAlways; add(capture)
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.48))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -150,dy: 0)))
+        XCTAssertTrue(station.exists)
+        XCTAssertTrue(station.label.contains("Fortsetzung"))
+        let end = XCTAttachment(screenshot: app.screenshot())
+        end.name = "Station-day-2"; end.lifetime = .keepAlways; add(end)
+        station.tap()
+        XCTAssertTrue(app.descendants(matching: .any).containing(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "14.12.2026 10:00", "15.12.2026 17:00")).firstMatch.waitForExistence(timeout: 8))
+        let detail = XCTAttachment(screenshot: app.screenshot())
+        detail.name = "Station-full-interval"; detail.lifetime = .keepAlways; add(detail)
     }
 
 }

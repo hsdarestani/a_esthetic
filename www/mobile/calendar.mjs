@@ -16,15 +16,53 @@ export const minutes = value => {
 };
 const listDays = (start, length) => Array.from({length}, (_, index) => shiftDay(start, index));
 
+// Display-only wall-clock interval in the clinic timezone. Offset-bearing ISO
+// timestamps are instants; legacy local values are already Berlin wall time.
+// Never rewrite timestamps or infer a different end day from clock values.
+export function calendarEndpoint(timestamp, date, time) {
+  const raw = String(timestamp || '');
+  const local = raw.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/);
+  if (local && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)) {
+    const instant = new Date(raw);
+    if (Number.isFinite(instant.getTime())) return {date:isoFormat.format(instant), time:clockFormat.format(instant)};
+  }
+  return {date:local?.[1] || date || '', time:local?.[2] || String(time || '').slice(0,5)};
+}
+
+export function calendarInterval(item, endAt = item.end_at) {
+  const start = calendarEndpoint(item.start_at, item.date, item.start);
+  const end = calendarEndpoint(endAt, item.date, item.end);
+  return {start, end, multiDay: Boolean(start.date && end.date && start.date !== end.date)};
+}
+
+const fullDate = (day, language) => language === 'en' ? day.split('-').reverse().join('/') : day.split('-').reverse().join('.');
+export function intervalPresentation(item, language='de', endAt=item.end_at) {
+  const {start, end, multiDay} = calendarInterval(item, endAt);
+  const startLabel = multiDay ? fullDate(start.date,language)+' '+start.time : start.time;
+  const endLabel = multiDay ? fullDate(end.date,language)+' '+end.time : end.time;
+  return {startLabel,endLabel,multiDay,intervalLabel:startLabel+' – '+endLabel};
+}
+
+export function calendarDaySpan(item, day, firstMinute=0, lastMinute=1440, language='de') {
+  const {start,end} = calendarInterval(item);
+  if (!day || !start.date || !end.date || day<start.date || day>end.date) return null;
+  const rawLower=day===start.date ? minutes(start.time) : 0;
+  const rawUpper=day===end.date ? minutes(end.time) : 1440;
+  const lower=Math.max(firstMinute,rawLower), upper=Math.min(lastMinute,rawUpper);
+  if (!(upper>lower)) return null;
+  const continuesBefore=day>start.date || rawLower<firstMinute;
+  const continuesAfter=day<end.date || rawUpper>lastMinute;
+  const continuationLabel=continuesBefore && continuesAfter
+    ? (language==='en'?'↑ Continuation ↓':'↑ Fortsetzung ↓')
+    : continuesBefore ? (language==='en'?'↑ Continued':'↑ Fortsetzung')
+    : continuesAfter ? (language==='en'?'Continues ↓':'Weiter ↓') : '';
+  return {lower,upper,continuesBefore,continuesAfter,continuationLabel, startTime:start.time,endTime:end.time,
+    ...intervalPresentation(item,language)};
+}
+
 function dailySpan(item, day) {
-  const start = new Date(item.start_at);
-  const end = new Date(item.end_at);
-  const startDate = isoFormat.format(start);
-  const endDate = isoFormat.format(end);
-  if (day < startDate || day > endDate) return null;
-  const lower = day === startDate ? minutes(clockFormat.format(start)) : 0;
-  const upper = day === endDate ? minutes(clockFormat.format(end)) : 1440;
-  return upper > lower ? {...item, lower, upper} : null;
+  const span=calendarDaySpan(item,day);
+  return span ? {...item,...span} : null;
 }
 
 export function packEvents(items) {
@@ -186,9 +224,13 @@ export function createCalendar(container, {api, catalog, escape, select, add, er
       return `<div class="mw-cal-column">${periods}${events.map(item => {
         const title = item.type === 'appointment' ? item.customer_name : item.text;
         const label = item.type === 'appointment' ? item.service_name : item.kind === 'note' ? 'Notiz' : 'Gesperrt';
-        const geometry = `top:${item.lower*PX}px;height:${Math.max(19,(item.upper-item.lower)*PX)}px;left:${100*item.lane/item.lanes}%;width:${100/item.lanes}%`;
-        return `<button type="button" class="mw-cal-event mw-cal-${item.type}" data-cal-item="${item.type}:${item.id}" style="${geometry}"
-          aria-label="${escape(`${item.start} · ${title} · ${label}`)}"><small>${escape(item.start)} · ${escape(label)}</small><strong>${escape(title)}</strong></button>`;
+        const geometry = `top:${item.lower*PX}px;height:${(item.upper-item.lower)*PX}px;left:${100*item.lane/item.lanes}%;width:${100/item.lanes}%`;
+        return `<button type="button" class="mw-cal-event mw-cal-${item.type}${item.multiDay ? ' mw-cal-multiday' : ''}" data-cal-item="${item.type}:${item.id}" style="${geometry}"
+          aria-label="${escape(`${item.multiDay ? item.intervalLabel : item.start} · ${title} · ${label} ${item.continuationLabel}`)}" title="${escape(item.intervalLabel+' '+item.continuationLabel)}">
+          ${item.multiDay ? '<span class="mw-cal-interval-copy">' : ''}
+          ${(item.continuesBefore||item.continuesAfter) && item.upper-item.lower>=45 ? `<small class="mw-cal-continuation">${escape(item.continuationLabel)}</small>` : ''}
+          <small>${item.continuesBefore?'↑ ':''}${escape(item.multiDay ? item.startLabel : item.startTime)}${item.continuesAfter?' ↓':''} · ${escape(label)}</small><strong>${escape(title)}</strong>
+          ${item.multiDay ? `<small>${escape(item.endLabel)}</small></span>` : ''}</button>`;
       }).join('')}</div>`;
     }).join('');
     track.dataset.items = '';

@@ -1,5 +1,5 @@
 // A+ Esthetic native admin calendar model. Pure transformation only; never writes Book.
-import {shiftDay, startWeek, minutes} from './calendar.mjs';
+import {shiftDay, startWeek, minutes, calendarDaySpan} from './calendar.mjs';
 
 // Previously approved fixed admin calendar window; identical every weekday.
 export const VISIBLE_START_HOUR = 10;
@@ -13,26 +13,10 @@ const visibleSpan = span => {
   const upper=clamp(span.upper,WINDOW_START,WINDOW_END);
   return upper>lower ? {lower,upper} : null;
 };
-const clock = value => /^\d\d:\d\d/.test(String(value||'')) ? String(value).slice(0,5) : '';
-const startOf = item => ({
-  date: String(item.start_at || '').slice(0,10) || item.date,
-  time: clock(String(item.start_at||'').slice(11,16)) || clock(item.start),
-});
-const endOf = item => ({
-  date: String(item.end_at || '').slice(0,10) || item.date,
-  time: clock(String(item.end_at||'').slice(11,16)) || clock(item.end),
-});
-const spanFor = (item, day) => {
-  const s = startOf(item), e = endOf(item);
-  if (!day || !s.date || !e.date || day<s.date || day>e.date) return null;
-  const lower = day===s.date ? minutes(s.time) : 0;
-  const upper = day===e.date ? minutes(e.time) : 1440;
-  return upper>lower ? {lower:clamp(lower,0,1440),upper:clamp(upper,0,1440)}:null;
-};
 const matching = (item, mode, col, provider, service) =>
   (provider === 'all' || String(item.staff_id)===provider) &&
   (service === 'all' || String(item.service_id)===service || item.kind) &&
-  (mode==='week' ? item.date===col.date || Boolean(spanFor(item,col.date))
+  (mode==='week' ? true
     : mode==='provider' ? String(item.staff_id)===String(col.ref)
     : mode==='service' ? String(item.service_id)===String(col.ref)
     : true);
@@ -58,7 +42,7 @@ export function packCalendarLanes(items) {
 }
 
 export function buildNativeCalendarTimeline({date,mode='day',providers=[],services=[],
-  provider='all',service='all',calendar={}}) {
+  provider='all',service='all',calendar={},language='de'}) {
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date))throw new Error('Invalid calendar day');
   if(!['day','week','provider','service'].includes(mode))throw new Error('Invalid calendar view');
   const weekStart=startWeek(date);
@@ -80,27 +64,27 @@ export function buildNativeCalendarTimeline({date,mode='day',providers=[],servic
   for(const [index,col] of columns.entries()){
     const colEvents=[];
     for(const item of bookings){
-      const span=visibleSpan(spanFor(item,col.date));
+      const span=calendarDaySpan(item,col.date,WINDOW_START,WINDOW_END,language);
       if(!span || !matching(item,mode,col,provider,service))continue;
       colEvents.push({
         id:'appointment:'+item.id,kind:'appointment',date:col.date,column:index,
-        lower:span.lower,upper:span.upper,
+        ...span,
         title:String(item.customer_name||''),detail:serviceDisplayName(item.service_name),
-        meta:String(item.staff_name||''),start:clock(item.start)||'',
-        end:clock(item.end)||'',status:String(item.status||''),
+        meta:String(item.staff_name||''),start:span.startTime,
+        end:span.endTime,status:String(item.status||''),
       });
     }
     for(const item of blocks){
-      const span=visibleSpan(spanFor(item,col.date));
+      const span=calendarDaySpan(item,col.date,WINDOW_START,WINDOW_END,language);
       if(!span || (provider!=='all' && String(item.staff_id)!==provider) ||
         (mode==='provider' && String(item.staff_id)!==col.ref) ||
         (mode==='service' && item.service_id && String(item.service_id)!==col.ref))continue;
       colEvents.push({
         id:(item.editable?'block:':'block-info:')+item.id,kind:item.kind==='note'?'note':'block',
-        date:col.date,column:index,lower:span.lower,upper:span.upper,
+        date:col.date,column:index,...span,
         title:String(item.text||'').split('\u2063')[0].trim(),
         detail:item.kind==='note'?'Notiz':'Gesperrt',
-        start:clock(item.start)||'',end:clock(item.end)||'',
+        start:span.startTime,end:span.endTime,
       });
     }
     events.push(...packCalendarLanes(colEvents));

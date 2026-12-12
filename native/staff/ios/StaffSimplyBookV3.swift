@@ -439,20 +439,35 @@ struct StaffSimplyBookV3: View {
         let title = text(event,"title")
         let detail = text(event,"detail")
         let displayTitle = isAppointment && !detail.isEmpty ? title+" / "+detail : title
-        let time = text(event,"start") + " – " + text(event,"end")
+        let multiDay = event["multiDay"] as? Bool ?? false
+        let marker = text(event,"continuationLabel")
+        let before = event["continuesBefore"] as? Bool ?? false
+        let after = event["continuesAfter"] as? Bool ?? false
+        let time = multiDay ? text(event,"intervalLabel") : text(event,"start") + " – " + text(event,"end")
+        let compactTitle = (before ? "↑ " : "") + displayTitle + (after ? " ↓" : "")
         let id = text(event, "id")
         return VStack(alignment: isAppointment ? .leading : .center, spacing: 2) {
                 if height >= 14 {
-                    Text(displayTitle)
+                    Text(compactTitle)
                         .font(.system(size: 11, weight: .semibold))
                         .lineLimit(height >= 39 ? 2 : 1)
                         .truncationMode(.tail)
                 }
                 if height >= 55 {
-                    Text(time)
-                        .font(.system(size: 10, weight: .regular))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                    if !marker.isEmpty {
+                        Text(marker).font(.system(size: 10, weight: .semibold)).lineLimit(1)
+                    }
+                    if multiDay {
+                        Text(text(event,"startLabel"))
+                            .font(.system(size: 10)).lineLimit(2)
+                        Text(text(event,"endLabel"))
+                            .font(.system(size: 10)).lineLimit(2)
+                    } else {
+                        Text(time)
+                            .font(.system(size: 10, weight: .regular))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -463,9 +478,16 @@ struct StaffSimplyBookV3: View {
             .background(isAppointment ? appointmentBlue : isNote ? Color(red: 1, green: 214.0/255, blue: 133.0/255) : kind == "block" ? Color(red: 227.0/255, green: 171.0/255, blue: 91.0/255) : amber)
             .clipShape(RoundedRectangle(cornerRadius: 3))
             .overlay(RoundedRectangle(cornerRadius: 3).stroke(.white.opacity(0.65), lineWidth: 0.6))
+            .overlay(alignment: .bottomTrailing) {
+                if after && height >= 14 {
+                    Text("↓").font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(isAppointment ? Color.white : ink)
+                        .padding(3).allowsHitTesting(false)
+                }
+            }
             .clipped()
         .modifier(StaffCalendarTap(router: calendarTouches, priority: priority,
-                                   label: title + " " + time, identifier: "calendar-event-" + id) {
+                                   label: title + " " + time + " " + marker, identifier: "calendar-event-" + id) {
             if !id.isEmpty { fire(id) }
         })
         .offset(x: CGFloat(lane) * width + inset, y: CGFloat(start-firstMinute) * hourHeight / 60)

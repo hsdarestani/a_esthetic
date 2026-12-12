@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {calendarDaySpan, intervalPresentation, calendarInterval} from '../www/mobile/calendar.mjs';
 import {buildNativeCalendarTimeline, packCalendarLanes} from '../www/mobile/native-calendar-layout.mjs';
 
 const providers=[
@@ -97,3 +98,62 @@ assert.equal(clipped.events.find(e=>e.kind==='block').lower,600);
 assert.equal(clipped.events.find(e=>e.kind==='block').upper,1200);
 assert.throws(()=>model('bad'),/Invalid calendar view/);
 console.log('PASS fixed 10:00–20:00 daily calendar, clipped intervals and day/week/provider/service, real hour geometry, lanes, notes, blocks, availability, midnight, filters');
+
+// Every case is tested against the shared fallback and the native day/week model.
+const station={id:300,kind:'block',editable:false,text:'Station',staff_id:1,
+  date:'2026-12-14',start:'10:00',end:'17:00',
+  start_at:'2026-12-14T10:00:00+01:00',end_at:'2026-12-15T17:00:00+01:00'};
+const event=(item,day,mode='day')=>buildNativeCalendarTimeline({date:day,mode,providers,services,
+  calendar:{blocks:[item]}}).events.find(e=>e.date===day);
+const check=(item,day,lower,upper,before,after,webLower=lower,webUpper=upper)=>{
+  const entry=event(item,day);
+  assert.ok(entry,day);
+  assert.deepEqual([entry.lower,entry.upper,entry.continuesBefore,entry.continuesAfter],[lower,upper,before,after]);
+  const fallback=calendarDaySpan(item,day);
+  assert.deepEqual([fallback.lower,fallback.upper],[webLower,webUpper]);
+  assert.equal(fallback.intervalLabel,entry.intervalLabel);
+  assert.equal(event(item,day,'week').intervalLabel,entry.intervalLabel);
+  if(before||after)assert.ok(entry.continuationLabel);
+};
+assert.equal(intervalPresentation(station).intervalLabel,'14.12.2026 10:00 – 15.12.2026 17:00');
+check(station,'2026-12-14',600,1200,false,true,600,1440);
+check(station,'2026-12-15',600,1020,true,false,0,1020);
+assert.equal(event(station,'2026-12-16'),undefined);
+assert.equal(event(station,'2026-12-15').id,'block-info:300');
+const extended={...station,end_at:'2026-12-17T17:00:00+01:00'};
+for(const day of ['2026-12-15','2026-12-16'])check(extended,day,600,1200,true,true,0,1440);
+assert.equal(event(extended,'2026-12-16').continuationLabel,'↑ Fortsetzung ↓');
+const year={...station,start_at:'2026-12-31T18:00:00+01:00',end_at:'2027-01-01T11:00:00+01:00'};
+check(year,'2026-12-31',1080,1200,false,true,1080,1440);
+check(year,'2027-01-01',600,660,true,false,0,660);
+assert.equal(intervalPresentation(year).intervalLabel,'31.12.2026 18:00 – 01.01.2027 11:00');
+const month={...station,start_at:'2026-11-30T19:00:00+01:00',end_at:'2026-12-01T10:30:00+01:00'};
+check(month,'2026-11-30',1140,1200,false,true,1140,1440);
+check(month,'2026-12-01',600,630,true,false,0,630);
+const midnightExact={...station,end_at:'2026-12-15T00:00:00+01:00'};
+assert.equal(event(midnightExact,'2026-12-15'),undefined,'exclusive midnight end');
+assert.equal(calendarDaySpan(midnightExact,'2026-12-15'),null);
+for(const duration of [15,30,45,60,240]){
+  const start=600,end=600+duration;
+  const time=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+  const item=appointment(duration,'2026-12-14',time(start),time(end));
+  const entry=buildNativeCalendarTimeline({date:item.date,calendar:{appointments:[item]}}).events[0];
+  assert.deepEqual([entry.lower,entry.upper,entry.multiDay,entry.continuationLabel],[start,end,false,'']);
+  assert.equal(calendarDaySpan(item,item.date).upper-calendarDaySpan(item,item.date).lower,duration);
+}
+for(const [start_at,end_at,startDate,endDate,expectedStart,expectedEnd] of [
+  ['2026-03-28T18:00:00Z','2026-03-29T09:00:00Z','2026-03-28','2026-03-29','19:00','11:00'],
+  ['2026-10-24T17:00:00Z','2026-10-25T10:00:00Z','2026-10-24','2026-10-25','19:00','11:00'],
+]) {
+  const item={...station,start_at,end_at};
+  const interval=calendarInterval(item);
+  assert.deepEqual(interval.start,{date:startDate,time:expectedStart});
+  assert.deepEqual(interval.end,{date:endDate,time:expectedEnd});
+  check(item,startDate,1140,1200,false,true,1140,1440);
+  check(item,endDate,600,660,true,false,0,660);
+}
+assert.equal(calendarInterval({start_at:'2026-10-25T00:30:00Z',end_at:'2026-10-25T01:30:00Z'}).start.time,'02:30');
+assert.equal(calendarInterval({start_at:'2026-10-25T00:30:00Z',end_at:'2026-10-25T01:30:00Z'}).end.time,'02:30');
+assert.equal(intervalPresentation(station,'en').intervalLabel,'14/12/2026 10:00 – 15/12/2026 17:00');
+assert.equal(station.end_at,'2026-12-15T17:00:00+01:00','input timestamp is not mutated');
+console.log('PASS shared native/web multi-day intervals, 15/30/45/60/240 minute geometry, intermediate days, exclusive midnight, month/year boundaries, Berlin DST, German/English labels and source editability');

@@ -1,6 +1,6 @@
 // One screen/state controller; all controls are rendered by UIKit/SwiftUI or
 // Android Views. No staff HTML, browser navigation or web forms are mounted.
-import { today, startWeek, shiftDay } from './calendar.mjs';
+import { today, startWeek, shiftDay, calendarDaySpan, intervalPresentation } from './calendar.mjs';
 import { buildNativeCalendarTimeline } from './native-calendar-layout.mjs';
 
 // Keep form input semantics identical in SwiftUI and Android native controls.
@@ -159,7 +159,7 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
   const view = (title, content={}) => ({title:germanDate(title),language,
     ...(activeTab==='calendar'&&!content.timeline?{presentation:'calendar-sheet'}:{}),
     tabs:tabs().map(tab=>({...tab,selected:tab.id===activeTab})), ...content,
-    ...(content.subtitle?{subtitle:displayData(content.subtitle)}:{}),
+    ...(content.subtitle?{subtitle:content.intervalSubtitle ? content.subtitle : displayData(content.subtitle)}:{}),
     ...Object.fromEntries(['rows','secondaryRows'].filter(key=>content[key]).map(key=>[key,content[key].map(item=>({...item,...(item.badge?{badge:localizedStatus(item.badge)}:{})}))]))});
   const datePattern=/^\d{4}-\d{2}-\d{2}$/;
   const subviews=/^(appointment:\d+|record-detail:[\w-]+|block(?:-info)?:\d+|service:\d+|patient-(?:link-account|adjust-points|invoices|edit-contact)|note|record-edit|new-patient-appointment|new-appointment|slot:\d{4}-\d{2}-\d{2}:\d{2}:\d{2}(?::\w+)?|edit-appointment|new-block|availability|language|services|identity-review)$/;
@@ -253,12 +253,12 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
       for(const item of data.blocks||[])blockById.set(item.id,item);
       const match = a => (providerFilter==='all'||String(a.staff_id)===providerFilter) &&
         (serviceFilter==='all'||String(a.service_id)===serviceFilter);
-      const found=(data.appointments||[]).filter(a=>(calendarMode==='week'||a.date===date)&&match(a));
-      const blocked=(data.blocks||[]).filter(a=>(calendarMode==='week'||a.date===date)&&(providerFilter==='all'||String(a.staff_id)===providerFilter));
+      const found=(data.appointments||[]).filter(a=>(calendarMode==='week'||Boolean(calendarDaySpan(a,date)))&&match(a));
+      const blocked=(data.blocks||[]).filter(a=>(calendarMode==='week'||Boolean(calendarDaySpan(a,date)))&&(providerFilter==='all'||String(a.staff_id)===providerFilter));
       found.sort((a,b)=>(a.date+a.start).localeCompare(b.date+b.start));
       const timeline=buildNativeCalendarTimeline({date,mode:calendarMode,
         providers:catalog.providers,services:catalog.services,provider:providerFilter,
-        service:serviceFilter,calendar:data});
+        service:serviceFilter,calendar:data,language});
       timeline.language=language;
       // Nonblocking adjacent-week prefetch; never hold the SwiftUI timeline for it.
       prefetchCalendarNeighbors(weekStart);
@@ -270,8 +270,8 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
           value('provider_filter',tr('Behandler','Provider'),providerFilter,[option('all',tr('Alle','All')),...optionFor(catalog.providers)]),
           value('service_filter',tr('Behandlung','Service'),serviceFilter,[option('all',tr('Alle','All')),...serviceOptions(catalog.services.filter(x=>x.active))]),
         ],
-        rows:[...found.map(a=>row('appointment:'+a.id,(calendarMode==='week'?a.date+' · ':'')+a.start+' · '+a.customer_name,displayCopy(a.service_name)+' · '+a.staff_name)),
-          ...blocked.map(b=>row((b.editable?'block:':'block-info:')+b.id,b.start+' · '+(b.text||tr('Gesperrt','Blocked')).split('\u2063')[0],b.end||''))],
+        rows:[...found.map(a=>row('appointment:'+a.id,(intervalPresentation(a,language).multiDay?intervalPresentation(a,language).intervalLabel+' · ':(calendarMode==='week'?a.date+' · ':'')+a.start+' · ')+a.customer_name,displayCopy(a.service_name)+' · '+a.staff_name)),
+          ...blocked.map(b=>row((b.editable?'block:':'block-info:')+b.id,(intervalPresentation(b,language).multiDay?'':b.start+' · ')+(b.text||tr('Gesperrt','Blocked')).split('\u2063')[0],intervalPresentation(b,language).multiDay?intervalPresentation(b,language).intervalLabel:b.end||''))],
         actions:[row('apply-calendar-filter',tr('Ansicht aktualisieren','Apply filters')),
           row('new-appointment',tr('Termin hinzufügen','Add appointment')),row('new-block',tr('Sperrzeit / Notiz','Block / note')),
           row('availability',tr('Arbeitszeit','Working hours'))]}));
@@ -541,13 +541,15 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
     appointment=await getAppointment(id);
     let contact={};
     if(appointment.customer_id){try { const detail=await book('patient/'+appointment.customer_id+'/'); contact=detail.patient||{}; } catch(err) { if(err.status!==404) throw err; }}
-    const treatmentEnd=String(appointment.treatment_end_at||'').match(/T(\d{2}:\d{2})/)?.[1]||appointment.end;
+    const treatment=intervalPresentation(appointment,language,appointment.treatment_end_at||appointment.end_at);
+    const reserved=intervalPresentation(appointment,language);
+    const hasBuffer=treatment.endLabel!==reserved.endLabel;
     return render(view(appointment.customer_name,{
       subtitle:displayCopy(appointment.service_name), scroll,
       message:appointmentSourceMessage(appointment),
       rows:[
-        row('',appointment.date+' · '+appointment.start+' – '+treatmentEnd, appointment.staff_name),
-        ...(treatmentEnd!==appointment.end?[row('',tr('Reserviert bis','Reserved until'),appointment.end)]:[]),
+        {...row('',appointment.date+' · '+treatment.intervalLabel,appointment.staff_name),...(treatment.multiDay?{label:treatment.intervalLabel}:{})},
+        ...(hasBuffer?[row('',tr('Reserviert bis','Reserved until'),reserved.endLabel)]:[]),
         row('',tr('Status','Status'),appointment.status),row('',tr('Notiz','Note'),appointment.notes||''),
         row('',tr('Patient','Patient'),appointment.customer_name),row('',tr('Telefon','Phone'),contact.phone||tr('Nicht angegeben','Not provided')),row('','E Mail',contact.email||tr('Nicht angegeben','Not provided')),
       ],actions:[...(['new','confirmed'].includes(appointment.status)&&appointment.date>=today()?[row('appointment-reminder',tr('App Erinnerung senden','Send app reminder'))]:[]),...(contact.phone?[row('appointment-call',tr('Patient anrufen','Call patient')),row('appointment-whatsapp',tr('WhatsApp Erinnerung vorbereiten','Prepare WhatsApp reminder'))]:[]),...(appointment.customer_id?[row('patient:'+appointment.customer_id,tr('Patientenakte öffnen','Open patient record'))]:[]),...(appointment.source_managed && !(admin&&appointment.source_editable)
@@ -601,7 +603,7 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
     catalog=catalog||await book('catalog/');
     const localProviders=catalog.providers.filter(p=>!isSyncedProvider(p));
     if(!localProviders.length)throw new Error(tr('Keine lokal verwalteten Behandler verfügbar.','No locally managed providers available.'));
-    return render(view(edit?tr('Kalendereintrag bearbeiten','Edit calendar entry'):tr('Notiz oder Sperrzeit','Note or blocked time'),{layout:'simplybook-form',formType:'block',fields:[
+    return render(view(edit?tr('Kalendereintrag bearbeiten','Edit calendar entry'):tr('Notiz oder Sperrzeit','Note or blocked time'),{layout:'simplybook-form',formType:'block',...(edit&&intervalPresentation(currentBlock,language).multiDay?{subtitle:intervalPresentation(currentBlock,language).intervalLabel,intervalSubtitle:true}:{}),fields:[
       value('staff_id',tr('Behandler','Provider'),edit?currentBlock.staff_id:(localProviders.find(p=>String(p.id)===String(providerFilter))||localProviders[0]).id,optionFor(edit?localProviders.filter(p=>Number(p.id)===Number(currentBlock.staff_id)):localProviders)),
       value('date',tr('Datum','Date'),edit?currentBlock.date:date),
       value('kind',tr('Zeitraum ist geblockt','Time is blocked'),edit?currentBlock.kind:'note',[option('block',tr('Sperrzeit','Blocked time')),option('note',tr('Notiz','Note'))]),
@@ -1063,7 +1065,8 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
         const owner=sourceOfBlock(currentBlock);
         const viaSimplyBook=owner==='SimplyBook';
         return await render(view(tr('Kalendereintrag','Calendar entry'),{
-          subtitle:currentBlock.date+' · '+currentBlock.start+' – '+currentBlock.end,
+          intervalSubtitle:intervalPresentation(currentBlock,language).multiDay,
+          subtitle:intervalPresentation(currentBlock,language).multiDay?intervalPresentation(currentBlock,language).intervalLabel:currentBlock.date+' · '+currentBlock.start+' – '+currentBlock.end,
           message:viaSimplyBook
             ? (currentBlock.source_revision_available===false && admin
               ?tr('Für diesen SimplyBook-Eintrag fehlt eine bearbeitbare Quellrevision. Bitte Eintrag und Gültigkeit in SimplyBook prüfen.','This SimplyBook entry lacks a verified editable revision. Check its source entry and scope in SimplyBook.')

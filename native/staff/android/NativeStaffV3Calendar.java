@@ -351,7 +351,16 @@ final class NativeStaffV3Calendar {
             heading.addView(v,lp(colWidth,d(39)));
         }
         inner.addView(heading,lp(wholeWidth,d(39)));
-        ScrollView vertical=new ScrollView(ctx);
+        final boolean syntheticQA=ctx instanceof android.app.Activity
+            && (ctx.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0
+            && ((android.app.Activity)ctx).getIntent().hasExtra("APLUS_NATIVE_QA_FIXTURE");
+        ScrollView vertical=new ScrollView(ctx) {
+            @Override public boolean dispatchTouchEvent(MotionEvent event) {
+                if(syntheticQA && (event.getActionMasked()==MotionEvent.ACTION_DOWN || event.getActionMasked()==MotionEvent.ACTION_UP || event.getActionMasked()==MotionEvent.ACTION_CANCEL))
+                    android.util.Log.i("APlusCalendarQA","TOUCH "+event.getActionMasked()+" SCROLL "+getScrollY()+" VIEW "+getHeight()+" CHILD "+(getChildCount()>0?getChildAt(0).getHeight():0));
+                return super.dispatchTouchEvent(event);
+            }
+        };
         verticalScroll=vertical;
         vertical.setFillViewport(false);
         vertical.setVerticalScrollBarEnabled(false);
@@ -368,7 +377,10 @@ final class NativeStaffV3Calendar {
         horizontal.addView(inner,new HorizontalScrollView.LayoutParams(wholeWidth,-1));
         // Stationary left sibling. Only the grid's vertical scroll moves the
         // hour labels; horizontal motion cannot affect the ruler's x position.
-        vertical.setOnScrollChangeListener((view,x,y,oldX,oldY)->ruler.setTranslationY(-y));
+        vertical.setOnScrollChangeListener((view,x,y,oldX,oldY)->{
+            ruler.setTranslationY(-y);
+            if(syntheticQA)android.util.Log.i("APlusCalendarQA","SCROLL "+oldY+" "+y);
+        });
         pane.addView(horizontal,new LinearLayout.LayoutParams(0,-1,1));
         page.addView(pane,new LinearLayout.LayoutParams(-1,0,1));
         animatedPage=horizontal;
@@ -531,12 +543,30 @@ final class NativeStaffV3Calendar {
                 String detail=str(event,"detail");
                 String time=str(event,"start")+" – "+str(event,"end");
                 String displayTitle=isAppointment&&!detail.isEmpty()?title+" / "+detail:title;
-                float tx=left+d(5),labelWidth=right-left-d(10);
+                boolean multiDay=event.optBoolean("multiDay");
+                boolean before=event.optBoolean("continuesBefore"),after=event.optBoolean("continuesAfter");
+                String marker=str(event,"continuationLabel");
+                displayTitle=(before?"↑ ":"")+displayTitle+(after?" ↓":"");
+                float tx=left+d(5),labelWidth=right-left-d(before||after?19:10);
                 // Paint strictly within the actual time interval, including short and adjacent bookings.
                 int saved=canvas.save();
                 canvas.clipRect(left+1,y+1,right-1,y+h-1);
                 if(h>=d(14))label(canvas,displayTitle,tx,y+d(13),labelWidth,11,true,h>=d(39)?2:1,textColor);
-                if(h>=d(55))label(canvas,time,tx,y+h-d(7),labelWidth,10,false,1,textColor);
+                if(multiDay){
+                    // Keep short segments clipped to their original geometry.
+                    if(h>=d(84)){
+                        label(canvas,marker,tx,y+d(43),labelWidth,10,true,1,textColor);
+                        label(canvas,str(event,"startLabel"),tx,y+d(57),labelWidth,10,false,2,textColor);
+                        label(canvas,str(event,"endLabel"),tx,y+d(82),labelWidth,10,false,2,textColor);
+                    }else if(h>=d(55)){
+                        label(canvas,marker,tx,y+h-d(7),labelWidth,10,true,1,textColor);
+                    }
+                }else if(h>=d(55))label(canvas,time,tx,y+h-d(7),labelWidth,10,false,1,textColor);
+                // Edge symbols remain visible even if the viewport clips the title.
+                if(h>=d(14)){
+                    if(before)label(canvas,"↑",right-d(13),y+d(12),d(10),10,true,1,textColor);
+                    if(after)label(canvas,"↓",right-d(13),y+h-d(4),d(10),10,true,1,textColor);
+                }
                 canvas.restoreToCount(saved);
                 String id=str(event,"id");
                 if(!id.isEmpty())hitTargets.add(new TouchTarget(new RectF(left,y,right,y+h),id));

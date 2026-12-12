@@ -1,4 +1,4 @@
-import {createCalendar, dateLabel, today} from './calendar.mjs';
+import {createCalendar, dateLabel, today, intervalPresentation} from './calendar.mjs';
 
 const esc = value => String(value ?? '').replace(/[&<>'"]/g, ch =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', "'":'&#39;', '"':'&quot;'}[ch]));
@@ -389,17 +389,19 @@ export function mountWorkspace({root, token, identity, origin, logout}) {
   }
 
   function showCalendarItem(item) {
+    const interval=intervalPresentation(item);
+    const range=interval.multiDay ? interval.intervalLabel : displayDay(item.date)+' · '+item.start+'–'+item.end;
     if (item.type !== 'appointment') {
       const editable = item.editable;
       const dialog = openSheet(item.type === 'note'?'Kalendernotiz':'Gesperrte Zeit',
-        `<p><strong>${esc(item.text)}</strong></p><p>${esc(displayDay(item.date))} · ${esc(item.start)}–${esc(item.end)}</p>
+        `<p><strong>${esc(item.text)}</strong></p><p>${esc(range)}</p>
         ${editable ? '<button class="mw-secondary" type="button" data-edit-block>Bearbeiten</button>' : ''}`);
       dialog.querySelector('[data-edit-block]')?.addEventListener('click', () => blockForm(item.date,item.staff_id,item.type,item));
       return;
     }
     const dialog = openSheet('Termindetails', `<div class="mw-detail">
       <h3>${esc(item.customer_name)}</h3><p>${esc(item.service_name)}</p>
-      <p>${esc(displayDay(item.date))} · ${esc(item.start)}–${esc(item.end)}<br>${esc(item.staff_name)}</p>
+      <p>${esc(range)}<br>${esc(item.staff_name)}</p>
       <p class="mw-tag">${esc(labels[item.status] || item.status)}</p>
       ${item.credit_pending?'<p>Die Paketgutschrift wird geprüft.</p>':''}
       ${item.source_managed?'<p>Änderungen sind im angebundenen Buchungssystem möglich.</p>':''}
