@@ -351,7 +351,16 @@ final class NativeStaffV3Calendar {
             heading.addView(v,lp(colWidth,d(39)));
         }
         inner.addView(heading,lp(wholeWidth,d(39)));
-        ScrollView vertical=new ScrollView(ctx);
+        final boolean syntheticQA=ctx instanceof android.app.Activity
+            && (ctx.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0
+            && ((android.app.Activity)ctx).getIntent().hasExtra("APLUS_NATIVE_QA_FIXTURE");
+        ScrollView vertical=new ScrollView(ctx) {
+            @Override public boolean dispatchTouchEvent(MotionEvent event) {
+                if(syntheticQA && (event.getActionMasked()==MotionEvent.ACTION_DOWN || event.getActionMasked()==MotionEvent.ACTION_UP || event.getActionMasked()==MotionEvent.ACTION_CANCEL))
+                    android.util.Log.i("APlusCalendarQA","TOUCH "+event.getActionMasked()+" SCROLL "+getScrollY()+" VIEW "+getHeight()+" CHILD "+(getChildCount()>0?getChildAt(0).getHeight():0));
+                return super.dispatchTouchEvent(event);
+            }
+        };
         verticalScroll=vertical;
         vertical.setFillViewport(false);
         vertical.setVerticalScrollBarEnabled(false);
@@ -368,7 +377,10 @@ final class NativeStaffV3Calendar {
         horizontal.addView(inner,new HorizontalScrollView.LayoutParams(wholeWidth,-1));
         // Stationary left sibling. Only the grid's vertical scroll moves the
         // hour labels; horizontal motion cannot affect the ruler's x position.
-        vertical.setOnScrollChangeListener((view,x,y,oldX,oldY)->ruler.setTranslationY(-y));
+        vertical.setOnScrollChangeListener((view,x,y,oldX,oldY)->{
+            ruler.setTranslationY(-y);
+            if(syntheticQA)android.util.Log.i("APlusCalendarQA","SCROLL "+oldY+" "+y);
+        });
         pane.addView(horizontal,new LinearLayout.LayoutParams(0,-1,1));
         page.addView(pane,new LinearLayout.LayoutParams(-1,0,1));
         animatedPage=horizontal;

@@ -90,6 +90,19 @@ def main():
     else:
         before.save("artifacts/android-calendar-startup-failed.png")
         raise AssertionError("Native Station fixture did not load")
+    # A frame can be visible before the dialog becomes the focused input
+    # window, particularly while Google APIs emulator boot jobs settle.
+    for _ in range(20):
+        focus=adb("shell","dumpsys","window").decode()
+        focused=[line.strip() for line in focus.splitlines() if "mCurrentFocus" in line]
+        if any(package in line for line in focused):break
+        time.sleep(.5)
+    else:
+        raise AssertionError(f"Calendar never became the focused window: {focused}")
+    time.sleep(2)
+    before=screenshot()
+    station_rows=[row for row in range(height) if before.getpixel((x_station,row)) == (227,171,91)]
+    assert len(station_rows)>height//3, "Station fixture lost before gesture"
     y = (station_rows[0] + station_rows[-1]) // 2
     blue_rows = [row for row in range(y - 20, y + 20)
                  if before.getpixel((x_appointment, row)) == (0, 125, 166)]
@@ -97,18 +110,27 @@ def main():
     y_appointment = blue_rows[len(blue_rows) // 2]
     distance = height // 8
     adb("logcat", "-c")
-    swipe(x_station, y, 0, -distance, 550)
     ruler = (0, station_rows[0] + 5, width // 10, station_rows[-1] - 5)
-    # Allow the emulator to publish the new frame; still require actual motion.
     before.save("artifacts/android-calendar-before-scroll.png")
-    for _ in range(15):
-        after = screenshot()
+    # If the emulator dropped the first input during dialog focus transition,
+    # retry at most twice. None of these attempts may open a calendar item.
+    # Count only a swipe with observed ruler motion as gesture 1 of 50.
+    for attempt in range(3):
+        swipe(x_station, y, 0, -distance, 550)
+        for _ in range(15):
+            after = screenshot()
+            if ImageChops.difference(before.crop(ruler), after.crop(ruler)).getbbox():
+                break
+            time.sleep(.2)
+        assert not actions(), f"Scroll attempt selected entry: {actions()}"
         if ImageChops.difference(before.crop(ruler), after.crop(ruler)).getbbox():
             break
-        time.sleep(.2)
+        print("NO_MOTION_ATTEMPT",attempt+1,flush=True)
+        print(adb("logcat","-d","-s","APlusCalendarQA:I","*:S").decode()[-3500:],flush=True)
+        time.sleep(1)
     else:
         after.save("artifacts/android-calendar-scroll-failed.png")
-        raise AssertionError("Timeline did not scroll")
+        raise AssertionError("Timeline did not scroll after focused input attempts")
     after.save("artifacts/android-calendar-after-scroll.png")
     swipe(x_appointment, y_appointment, 0, distance, 100)
     for index in range(48):
