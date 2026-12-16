@@ -23,8 +23,10 @@ jobs:
         run: |
           set -euo pipefail
           git merge-base --is-ancestor "$ESTHETIC_TARGET" origin/main
-          mkdir -p notification-release/files
-          while IFS=$'\t' read -r status path; do
+          package() {
+            local baseline=$1 destination=$2
+            mkdir -p "$destination/files"
+            while IFS=$'\t' read -r status path; do
             case "$path" in
               p0_app/admin_mobile_views.py|p0_app/management/__init__.py|p0_app/management/commands/__init__.py|p0_app/management/commands/run_push_batch_worker.py|p0_app/migrations/0011_notification_push_batches.py|p0_app/notification_views.py|p0_app/ops_models.py|p0_app/push.py|p0_app/push_batches.py|p0_app/urls.py) ;;
               p0_app/test_push_batches.py) continue ;;
@@ -32,15 +34,25 @@ jobs:
             esac
             case "$status" in
               A) old=absent ;;
-              M) old=$(git show "$ESTHETIC_BASE:$path" | sha256sum | cut -d' ' -f1) ;;
+              M) old=$(git show "$baseline:$path" | sha256sum | cut -d' ' -f1) ;;
               *) exit 1 ;;
             esac
-            mkdir -p "notification-release/files/$(dirname "$path")"
-            git show "$ESTHETIC_TARGET:$path" > "notification-release/files/$path"
-            new=$(sha256sum "notification-release/files/$path" | cut -d' ' -f1)
-            printf '%s %s %s\n' "$old" "$new" "$path" >> notification-release/manifest
-          done < <(git diff --name-status "$ESTHETIC_BASE" "$ESTHETIC_TARGET" -- p0_app)
-          test "$(wc -l < notification-release/manifest)" = 10
+            mkdir -p "$destination/files/$(dirname "$path")"
+            cp "$path" "$destination/files/$path"
+            new=$(sha256sum "$destination/files/$path" | cut -d' ' -f1)
+            printf '%s %s %s\n' "$old" "$new" "$path" >> "$destination/manifest"
+            done < <(git diff --name-status "$baseline" -- p0_app)
+            test "$(wc -l < "$destination/manifest")" = 10
+          }
+          main_work=$(mktemp -d)
+          app_work=$(mktemp -d)
+          git worktree add --detach "$main_work" "$ESTHETIC_TARGET"
+          app_baseline=daf287f613b62c87d385fe7356c8a040ebbdf204
+          git worktree add --detach "$app_work" "$app_baseline"
+          git diff --binary "$ESTHETIC_BASE" "$ESTHETIC_TARGET" -- p0_app | git -C "$app_work" apply --3way --index
+          bundle="$PWD/notification-release"
+          (cd "$main_work" && package "$ESTHETIC_BASE" "$bundle/mobile")
+          (cd "$app_work" && package "$app_baseline" "$bundle/app")
           cp scripts/deploy_push_summaries.sh notification-release/release.sh
           bash -n notification-release/release.sh
           tar -czf "notification-api-${GITHUB_RUN_ID}.tar.gz" -C notification-release .
