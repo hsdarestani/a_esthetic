@@ -38,6 +38,7 @@ urlpatterns = [
     path("api/mobile/wallet/reward/<int:reward_id>/", reward_views.mobile_redeem_reward, name="p0_mobile_redeem_reward"),
     path("api/mobile/reward-redemptions/", reward_views.mobile_reward_redemptions, name="p0_mobile_reward_redemptions"),
     path("api/mobile/notifications/", notification_views.mobile_notifications, name="p0_mobile_notifications"),
+    path("api/mobile/notifications/push-summaries/", notification_views.mobile_push_summaries, name="p0_mobile_push_summaries"),
     path("api/mobile/notifications/read-all/", notification_views.mobile_notifications_read_all, name="p0_mobile_notifications_read_all"),
     path("api/mobile/notifications/<int:notification_id>/read/", notification_views.mobile_notification_read, name="p0_mobile_notification_read"),
     path("api/mobile/notifications/devices/", notification_views.mobile_push_devices, name="p0_mobile_push_devices"),

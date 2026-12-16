@@ -147,8 +147,9 @@
     const isMobileApi = url.startsWith(API_BASE);
     const isLogin = url.includes('/login/');
     const isAdminApi = url.includes('/admin/');
+    const isPushSummary = url.includes('/notifications/push-summaries/');
 
-    if (isMobileApi && !isLogin && !isAdminApi && token() && adminState === null) {
+    if (isMobileApi && !isLogin && !isAdminApi && !isPushSummary && token() && adminState === null) {
       const admin = await isAdmin();
       if (admin || redirecting) return new Promise(() => {});
     }
