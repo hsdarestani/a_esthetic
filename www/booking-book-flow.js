@@ -91,6 +91,9 @@
     availability: [],
     dayIndex: 0,
     requestId: 0,
+    availabilityAbort: null,
+    availabilityStart: '',
+    availabilityOffset: 0,
     expandedAppointment: null,
     bookingAttempt: null,
     changingAppointment: null,
@@ -167,44 +170,101 @@
     }).join('');
   }
 
-  async function loadAvailability(state, root) {
-    const id = ++state.requestId;
+  const AVAILABILITY_HORIZON = 91;
+  const AVAILABILITY_PAGE_SIZE = 30;
+  function availabilityDate(start, offset) {
+    const date = new Date(start + 'T12:00:00Z');
+    date.setUTCDate(date.getUTCDate() + offset);
+    return date.toISOString().slice(0, 10);
+  }
+
+  async function loadAvailability(state, root, append = false) {
     const { service, staff, changingAppointment } = state;
-    const exclude = changingAppointment ? '&exclude_appointment_id=' + encodeURIComponent(changingAppointment.id) : '';
-    root.innerHTML = '<div class="book-slot-empty">Freie Termine werden geladen …</div>';
-    const today = new Date(clinicDateKey(new Date())+'T12:00:00Z');
-    const days = Array.from({ length: 91 }, (_, offset) => {
-      const d = new Date(today);
-      d.setUTCDate(today.getUTCDate() + offset);
-      return d.toISOString().slice(0,10);
-    });
-    const results = [];
-    let cursor = 0;
-    async function worker() {
-      while (cursor < days.length && id === state.requestId && root.isConnected) {
-        const day = days[cursor++];
-        try {
-          const data = await api(`/slots/?service_id=${encodeURIComponent(service.id)}&staff_id=${encodeURIComponent(staff.id)}&day=${encodeURIComponent(day)}${exclude}`);
-          const slots = (data.slots || []).filter(slot => !changingAppointment ||
-            Number(staff.id) !== Number(changingAppointment.staff_id) ||
-            Date.parse(slot) !== Date.parse(changingAppointment.starts_at));
-          if (slots.length) results.push({ date: day, slots });
-        } catch (_) {}
-      }
+    if (!root || !service || !staff || (append && state.availabilityAbort)) return;
+    const today = clinicDateKey(new Date());
+    if (append && state.availabilityStart !== today) append = false;
+    const id = ++state.requestId;
+    state.availabilityAbort?.abort();
+    const controller = new AbortController();
+    state.availabilityAbort = controller;
+    const timeout = setTimeout(() => controller.abort(), 30000);
+    if (!append) {
+      state.availability = [];
+      state.startsAt = '';
+      state.availabilityOffset = 0;
+      state.availabilityStart = today;
+      state.dayIndex = 0;
+      root.innerHTML = '<div class="book-slot-empty">Freie Termine werden geladen …</div>';
+    } else {
+      const button = root.querySelector('[data-more-dates]');
+      if (button) { button.disabled = true; button.textContent = 'Weitere Termine werden geprüft …'; }
+      root.querySelector('[data-availability-notice]')?.replaceChildren();
     }
-    await Promise.all(Array.from({ length: 5 }, worker));
-    if (id !== state.requestId || !root.isConnected) return;
-    state.availability = results.sort((a, b) => a.date.localeCompare(b.date));
-    state.dayIndex = 0;
-    renderAvailability(state, root);
+    const offset = state.availabilityOffset;
+    const days = Math.min(AVAILABILITY_PAGE_SIZE, AVAILABILITY_HORIZON - offset);
+    const day = availabilityDate(state.availabilityStart, offset);
+    const exclude = changingAppointment ? '&exclude_appointment_id=' + encodeURIComponent(changingAppointment.id) : '';
+    try {
+      // Load only one canonical backend window initially; additional windows
+      // are explicitly requested by the customer, never fetched in parallel.
+      const data = await api(`/slots/?service_id=${encodeURIComponent(service.id)}&staff_id=${encodeURIComponent(staff.id)}&day=${encodeURIComponent(day)}&days=${days}${exclude}`, {
+        signal: controller.signal, aplusSilent: true,
+      });
+      if (!Array.isArray(data.days) || data.range_days !== days || data.days.length !== days ||
+          data.days.some((item, index) => !item || item.date !== availabilityDate(day, index) || !Array.isArray(item.slots))) {
+        throw new Error('invalid_availability_range');
+      }
+      if (id !== state.requestId || !root.isConnected) return;
+      const groups = data.days.map(item => ({
+        date: item.date,
+        slots: item.slots.filter(slot => !changingAppointment ||
+          Number(staff.id) !== Number(changingAppointment.staff_id) ||
+          Date.parse(slot) !== Date.parse(changingAppointment.starts_at)),
+      })).filter(item => item.slots.length);
+      state.availability = [...state.availability, ...groups];
+      state.availabilityOffset = offset + days;
+      // A customer may choose an existing time while more dates load. Do
+      // not clear their selected time or interfere with the confirmation step.
+      const selected = state.startsAt;
+      renderAvailability(state, root);
+      state.startsAt = selected;
+    } catch (error) {
+      if (id !== state.requestId || !root.isConnected) return;
+      const message = error.status === 401
+        ? 'Deine Anmeldung ist abgelaufen. Bitte melde dich erneut an.'
+        : 'Die freien Termine konnten gerade nicht geladen werden.';
+      const notice = document.createElement('div');
+      notice.className = 'book-error';
+      notice.setAttribute('role', 'alert');
+      notice.textContent = message;
+      if (append) {
+        const button = root.querySelector('[data-more-dates]');
+        if (button) { button.disabled = false; button.textContent = 'Weitere Termine erneut prüfen'; }
+        root.querySelector('[data-availability-notice]')?.replaceChildren(notice);
+      } else {
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'book-back';
+        retry.textContent = 'Erneut versuchen';
+        retry.addEventListener('click', () => void loadAvailability(state, root));
+        notice.append(document.createElement('br'), retry);
+        root.replaceChildren(notice);
+      }
+    } finally {
+      clearTimeout(timeout);
+      if (state.availabilityAbort === controller) state.availabilityAbort = null;
+    }
   }
 
   function renderAvailability(state, root) {
+    const more = state.availabilityOffset < AVAILABILITY_HORIZON;
+    const footer = more ? '<div data-availability-notice aria-live="polite"></div><button class="book-back" type="button" data-more-dates>Weitere Termine prüfen</button>' : '';
     if (!state.availability.length) {
-      root.innerHTML = '<div class="book-slot-empty book-slot-empty-card">Für diese Kombination sind in den nächsten Wochen aktuell keine freien Online-Termine verfügbar.</div>';
-      return;
-    }
-    root.innerHTML = `
+      root.innerHTML = '<div class="book-slot-empty book-slot-empty-card">' + (more ?
+        'Im bisher geprüften Zeitraum sind keine freien Online-Termine verfügbar.' :
+        'Im gesamten Buchungszeitraum sind aktuell keine freien Online-Termine verfügbar.') + '</div>' + footer;
+    } else {
+      root.innerHTML = `
       <div class="book-availability-picker">
         <div class="book-date-carousel-shell">
           <button class="book-date-nav" type="button" data-date-prev aria-label="Vorherige Tage">‹</button>
@@ -220,13 +280,14 @@
           <div class="book-time-panel-head"><div><span>Freie Zeiten</span><strong data-selected-day-title></strong></div><small data-selected-day-count></small></div>
           <div class="book-time-grid" data-time-slots></div>
         </div>
-      </div>`;
-
-    const rail = root.querySelector('[data-date-rail]');
-    root.querySelector('[data-date-prev]')?.addEventListener('click', () => rail.scrollBy({ left: -260, behavior: 'smooth' }));
-    root.querySelector('[data-date-next]')?.addEventListener('click', () => rail.scrollBy({ left: 260, behavior: 'smooth' }));
-    root.querySelectorAll('[data-day-index]').forEach(button => button.addEventListener('click', () => selectDay(state, root, Number(button.dataset.dayIndex))));
-    selectDay(state, root, state.dayIndex, false);
+      </div>` + footer;
+      const rail = root.querySelector('[data-date-rail]');
+      root.querySelector('[data-date-prev]')?.addEventListener('click', () => rail.scrollBy({ left: -260, behavior: 'smooth' }));
+      root.querySelector('[data-date-next]')?.addEventListener('click', () => rail.scrollBy({ left: 260, behavior: 'smooth' }));
+      root.querySelectorAll('[data-day-index]').forEach(button => button.addEventListener('click', () => selectDay(state, root, Number(button.dataset.dayIndex))));
+      selectDay(state, root, state.dayIndex, false);
+    }
+    root.querySelector('[data-more-dates]')?.addEventListener('click', () => void loadAvailability(state, root, true));
   }
 
   function selectDay(state, root, index, scroll = true) {
@@ -606,6 +667,7 @@
     const resetBooking = () => {
       if (mutationInFlight) return;
       state.requestId++;
+      state.availabilityAbort?.abort();
       state.service = null;
       state.staff = null;
       state.startsAt = '';
@@ -619,6 +681,7 @@
     const chooseStaff = (service, changingAppointment = null, scroll=true) => {
       if (mutationInFlight || !service) return false;
       state.requestId++;
+      state.availabilityAbort?.abort();
       state.service = service;
       state.staff = null;
       state.startsAt = '';
