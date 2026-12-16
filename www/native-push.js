@@ -80,6 +80,10 @@
     // iOS APNs may wrap custom fields inside a nested data object.
     const data = incoming?.data && typeof incoming.data === 'object'
       ? { ...incoming.data, ...incoming } : incoming;
+    if (String(data.push_batch || '') === '1') {
+      window.dispatchEvent(new Event('aplus-push-summary-refresh'));
+      return;
+    }
     const deeplink = data.deeplink || data.route || '';
     if (deeplink === 'admin_patient') {
       const patientId = String(data.patient_customer_id || '').trim();

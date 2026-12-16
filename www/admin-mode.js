@@ -41,6 +41,7 @@
         const initialRoute=pendingRoute;
         pendingRoute=null;
         instance.workspace=await createWorkspace(root,token,role,logout,{native,navigation,signal:instance.abort.signal,initialRoute});
+        if (owner === instance && native) window.dispatchEvent(new Event('aplus-push-summary-refresh'));
         if(owner===instance && pendingRoute){
           const route=pendingRoute;
           pendingRoute=null;

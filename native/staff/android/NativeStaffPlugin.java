@@ -47,6 +47,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 // Keep complete words together in all native cards, labels and calendar
 // controls. Scale the oversized token before Android attempts to wrap it.
@@ -189,8 +190,29 @@ public final class NativeStaffPlugin extends Plugin {
             if(liveCalendar!=null)staff.put("scrollX",liveCalendar.scrollX());
         }catch(org.json.JSONException ignored){}
     }
-    @Override protected void handleOnResume() {setBackgrounded(false);}
+    @Override protected void handleOnResume() {
+        setBackgrounded(false);
+        getBridge().getWebView().evaluateJavascript(
+            "window.dispatchEvent(new Event('aplus-push-summary-refresh'))", null);
+    }
     @Override protected void handleOnDestroy() {closeWorkspace();}
+    @PluginMethod public void showPushSummary(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (backgrounded || dialog == null || !dialog.isShowing()) {
+                call.resolve(new JSObject().put("closed", false));
+                return;
+            }
+            AtomicBoolean closed = new AtomicBoolean();
+            AlertDialog summary = new AlertDialog.Builder(getActivity())
+                .setTitle(call.getString("title"))
+                .setMessage(call.getString("message"))
+                .setPositiveButton("Schließen", (popup, button) -> closed.set(true))
+                .setCancelable(false)
+                .create();
+            summary.show();
+            track(summary, popup -> call.resolve(new JSObject().put("closed", closed.get())));
+        });
+    }
     @PluginMethod public void saveNavigation(PluginCall call) {
         getActivity().runOnUiThread(()->{
             String session=call.getString("session"), scope=call.getString("scope");

@@ -654,6 +654,7 @@ public final class NativeStaffPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
     public let jsName = "NativeStaff"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "present", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "showPushSummary", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "render", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "dismiss", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "previewPDF", returnType: CAPPluginReturnPromise),
@@ -764,6 +765,31 @@ public final class NativeStaffPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPic
     private weak var modal: UIViewController?
     private var state: StaffScreenState?
     private var host: UIHostingController<StaffNativeScreen>?
+
+    @objc func showPushSummary(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard UIApplication.shared.applicationState == .active, let host = self.availableHost(),
+                  host.viewIfLoaded?.window != nil else { call.resolve(["closed": false]); return }
+            var presenter: UIViewController = host
+            while let next = presenter.presentedViewController { presenter = next }
+            let content = VStack(alignment: .leading, spacing: 16) {
+                Text(call.getString("title") ?? "").font(.title2.bold())
+                ScrollView {
+                    Text(call.getString("message") ?? "")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Button("Schließen") { [weak presenter] in
+                    presenter?.dismiss(animated: true) { call.resolve(["closed": true]) }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding(24)
+            let summary = UIHostingController(rootView: content)
+            summary.modalPresentationStyle = .formSheet
+            summary.isModalInPresentation = true
+            presenter.present(summary, animated: true)
+        }
+    }
 
     @objc func present(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
@@ -1015,6 +1041,11 @@ class StaffBridgeViewController: CAPBridgeViewController {
             name: UIScene.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(uncoverForeground(_:)),
             name: UIScene.willEnterForegroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshPushSummary),
+            name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+    @objc private func refreshPushSummary() {
+        webView?.evaluateJavaScript("window.dispatchEvent(new Event('aplus-push-summary-refresh'))")
     }
     @objc private func customerBack(_ gesture: UIScreenEdgePanGestureRecognizer) {
         guard gesture.state == .ended, gesture.translation(in: view).x >= 45, presentedViewController == nil else { return }
