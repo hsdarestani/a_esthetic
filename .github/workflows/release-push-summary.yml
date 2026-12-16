@@ -1,0 +1,68 @@
+name: Guarded Esthetic notification batching release
+on:
+  push:
+    branches: [ops/esthetic-notification-summaries]
+    paths: ['.github/workflows/release-push-summary.yml']
+permissions:
+  contents: read
+concurrency:
+  group: a-esthetic-mobile-api-production
+  cancel-in-progress: false
+env:
+  ESTHETIC_TARGET: 15638ff5f936b21d7bccc2024c7c714727d062a4
+  ESTHETIC_BASE: 1e3f4d8b472072cb81fa730826a753bdae83855a
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Package the exact reviewed API delta
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$ESTHETIC_TARGET" origin/main
+          mkdir -p notification-release/files
+          while IFS=$'\t' read -r status path; do
+            case "$path" in
+              p0_app/admin_mobile_views.py|p0_app/management/__init__.py|p0_app/management/commands/__init__.py|p0_app/management/commands/run_push_batch_worker.py|p0_app/migrations/0011_notification_push_batches.py|p0_app/notification_views.py|p0_app/ops_models.py|p0_app/push.py|p0_app/push_batches.py|p0_app/urls.py) ;;
+              p0_app/test_push_batches.py) continue ;;
+              *) exit 1 ;;
+            esac
+            case "$status" in
+              A) old=absent ;;
+              M) old=$(git show "$ESTHETIC_BASE:$path" | sha256sum | cut -d' ' -f1) ;;
+              *) exit 1 ;;
+            esac
+            mkdir -p "notification-release/files/$(dirname "$path")"
+            git show "$ESTHETIC_TARGET:$path" > "notification-release/files/$path"
+            new=$(sha256sum "notification-release/files/$path" | cut -d' ' -f1)
+            printf '%s %s %s\n' "$old" "$new" "$path" >> notification-release/manifest
+          done < <(git diff --name-status "$ESTHETIC_BASE" "$ESTHETIC_TARGET" -- p0_app)
+          test "$(wc -l < notification-release/manifest)" = 10
+          cp scripts/deploy_push_summaries.sh notification-release/release.sh
+          bash -n notification-release/release.sh
+          tar -czf "notification-api-${GITHUB_RUN_ID}.tar.gz" -C notification-release .
+      - uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          port: ${{ secrets.SERVER_PORT }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          source: notification-api-${{ github.run_id }}.tar.gz
+          target: /tmp
+      - uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          port: ${{ secrets.SERVER_PORT }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          command_timeout: 7m
+          script: |
+            set -euo pipefail
+            bundle=/tmp/notification-api-${{ github.run_id }}.tar.gz
+            work=$(mktemp -d)
+            trap 'rm -rf -- "$work"; rm -f -- "$bundle"' EXIT
+            tar -xzf "$bundle" -C "$work"
+            bash "$work/release.sh" "$work" '${{ env.ESTHETIC_TARGET }}'
