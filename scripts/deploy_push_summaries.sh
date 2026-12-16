@@ -38,14 +38,27 @@ snapshot=$(mktemp -d "$backups/push-batches.XXXXXXXX")
 same_database() {
   "$root/venv/bin/python" - "$mobile_pid" "$app_pid" <<'PY'
 from pathlib import Path
-from urllib.parse import urlparse
+import json
+import subprocess
 import sys
 
 def database(pid):
-    environment = dict(entry.split(b"=", 1) for entry in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0") if b"=" in entry)
-    url = urlparse(environment[b"DATABASE_URL"].decode())
-    assert url.scheme in {"postgres", "postgresql"} and url.hostname and url.path
-    return url.hostname, url.port or 5432, url.path
+    proc = Path(f"/proc/{pid}")
+    env = dict(entry.split(b"=", 1) for entry in (proc / "environ").read_bytes().split(b"\0") if b"=" in entry)
+    env.setdefault(b"DJANGO_SETTINGS_MODULE", b"config.settings")
+    code = """
+from django.conf import settings
+from pathlib import Path
+import json
+db = settings.DATABASES["default"]
+if db["ENGINE"] == "django.db.backends.sqlite3":
+    identity = Path(db["NAME"]).resolve(strict=True).stat()
+    print(json.dumps([db["ENGINE"], identity.st_dev, identity.st_ino]))
+else:
+    print(json.dumps([db["ENGINE"], db.get("HOST"), db.get("PORT"), db["NAME"]]))
+"""
+    output = subprocess.check_output([sys.executable, "-c", code], cwd=(proc / "cwd").resolve(), env=env)
+    return json.loads(output)
 
 assert database(sys.argv[1]) == database(sys.argv[2]), "The two Esthetic API services do not share the notification database"
 PY

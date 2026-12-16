@@ -2,7 +2,7 @@ name: Guarded Esthetic notification batching release
 on:
   push:
     branches: [ops/esthetic-notification-summaries]
-    paths: ['.github/workflows/release-push-summary.yml']
+    paths: ['.github/workflows/release-push-summary.yml', 'scripts/deploy_push_summaries.sh']
 permissions:
   contents: read
 concurrency:
