@@ -160,6 +160,8 @@ def deliver_notification(notification):
 
     notification.push_attempted_at = timezone.now()
     notification.push_result = {"configured": config, "devices": results}
+    if grouped:
+        notification.push_result["batch_delivered"] = any(row.get("ok") for row in results)
     fields = ["push_attempted_at", "push_result"]
     if notification.push_state == "ready":
         notification.push_state = "done"

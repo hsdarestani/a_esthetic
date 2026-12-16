@@ -216,7 +216,10 @@
       button.disabled = true;
       try {
         const result = await api('/admin/notifications/', { method: 'POST', body: JSON.stringify(payload) });
-        alert(`Notification für ${result.recipients} Empfänger gespeichert; ${result.push_deliveries} Push-Zustellungen bestätigt.`);
+        const pushStatus = result.queued_pushes
+          ? `${result.queued_pushes} Push-Benachrichtigungen in der Warteschlange.`
+          : `${result.push_deliveries} Push-Zustellungen bestätigt.`;
+        alert(`Benachrichtigung für ${result.recipients} Empfänger gespeichert. ${pushStatus}`);
         event.currentTarget.reset();
       } catch (error) { alert(error.message); }
       finally { button.disabled = false; }

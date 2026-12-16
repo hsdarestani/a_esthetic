@@ -532,6 +532,7 @@ def mobile_admin_notification(request):
         recipients = [recipient]
 
     pushed = 0
+    queued = 0
     for recipient in recipients:
         item = create_notification(
             recipient,
@@ -541,13 +542,17 @@ def mobile_admin_notification(request):
             deeplink=deeplink,
             data={"sent_by_admin": actor.pk},
         )
+        queued += int(item.push_state == "queued")
         pushed += sum(1 for row in item.push_result.get("devices", []) if row.get("ok"))
 
     AuditLog.objects.create(
         actor=actor,
         action="Push/Notification versendet",
         entity_type="AppNotification",
-        metadata={"recipients": len(recipients), "push_deliveries": pushed, "category": category},
+        metadata={"recipients": len(recipients), "push_deliveries": pushed, "queued_pushes": queued, "category": category},
         ip_address=request.META.get("REMOTE_ADDR"),
     )
-    return JsonResponse({"ok": True, "recipients": len(recipients), "push_deliveries": pushed, "push": push_configuration()})
+    return JsonResponse({
+        "ok": True, "recipients": len(recipients), "push_deliveries": pushed,
+        "queued_pushes": queued, "push": push_configuration(),
+    })

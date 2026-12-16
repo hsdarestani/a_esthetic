@@ -284,9 +284,12 @@ def mobile_push_summaries(request):
     user, error = _auth(request)
     if error:
         return error
-    pending = AppNotification.objects.filter(user=user, push_batch_seen_at__isnull=True).exclude(push_batch_ids=[])
+    pending = AppNotification.objects.filter(
+        user=user, push_batch_seen_at__isnull=True, push_result__batch_delivered=True,
+    )
     if request.method == "POST":
-        ids = _json(request).get("ids")
+        payload = _json(request)
+        ids = payload.get("ids") if isinstance(payload, dict) else None
         if not isinstance(ids, list) or not all(type(value) is int and value > 0 for value in ids):
             return JsonResponse({"ok": False, "error": "invalid_ids"}, status=400)
         pending.filter(pk__in=ids).update(push_batch_seen_at=timezone.now())

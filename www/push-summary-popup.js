@@ -5,17 +5,15 @@
   const endpoint = 'https://app.a-esthetic.de/api/mobile/notifications/push-summaries/';
   const auth = () => localStorage.getItem('aplus_token') || '';
   let lastAuth = '', loading = false, saving = false;
-  let overlay = null, batchIds = [], signature = '';
-  function clear() { overlay?.remove(); overlay = null; batchIds = []; signature = ''; }
+  let overlay = null, displayedId = null, revision = 0;
+  function clear() { overlay?.remove(); overlay = null; displayedId = null; }
   function node(tag, value) { const el = document.createElement(tag); if (value) el.textContent = value; return el; }
-  function show(batches) {
-    if (!batches.length) { clear(); return; }
-    const ids = batches.map(batch => batch.id);
-    const key = ids.join(',');
-    if (overlay && key === signature) return;
+  function show(batch) {
+    if (!batch) { clear(); return; }
+    if (displayedId === batch.id) return;
     clear();
-    batchIds = ids; signature = key;
-    const notices = [...new Map(batches.flatMap(batch => batch.notifications).map(item => [item.id, item])).values()];
+    displayedId = batch.id;
+    const notices = batch.notifications;
     overlay = node('div');
     overlay.setAttribute('role','dialog'); overlay.setAttribute('aria-modal','true');
     overlay.setAttribute('aria-label','Neue Benachrichtigungen');
@@ -34,7 +32,11 @@
     close.style.cssText='width:100%;border:0;border-radius:12px;background:#29261f;color:white;padding:13px;font-weight:650;';
     close.onclick = async () => {
       if (saving) return;
-      const token = auth(), ids = [...batchIds]; saving = true; close.disabled = true;
+      const token = auth();
+      const ids = [batch.id];
+      revision++;
+      saving = true;
+      close.disabled = true;
       try {
         const response = await fetch(endpoint,{method:'POST',cache:'no-store',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({ids})});
         if (!response.ok) throw Error('failed');
@@ -48,13 +50,17 @@
     const token = auth();
     if (token !== lastAuth) { lastAuth=token; clear(); }
     if (!token || loading || saving || document.hidden) return;
+    const requestedRevision = revision;
     loading=true;
     try {
       const response=await fetch(endpoint,{cache:'no-store',headers:{Authorization:'Bearer '+token,Accept:'application/json'}});
       if (!response.ok) return;
       const data=await response.json();
-      if (token===auth() && Array.isArray(data.batches)) show(data.batches);
-    } catch (_) {} finally { loading=false; }
+      if (token === auth() && requestedRevision === revision && Array.isArray(data.batches)) show(data.batches[0]);
+    } catch (_) {} finally {
+      loading = false;
+      if (requestedRevision !== revision || token !== auth()) void sync();
+    }
   }
   ['focus','pageshow','aplus-push-summary-refresh'].forEach(event=>window.addEventListener(event,sync));
   document.addEventListener('visibilitychange',sync);
