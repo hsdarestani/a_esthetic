@@ -1,0 +1,4 @@
+# Push batch rollout
+The queue is off by default. Apply migration 0011 and deploy the API first. Install and start a supervised service running `python manage.py run_push_batch_worker` from the exact production Django working directory, venv, service user and existing environment file. Set Restart=always. Verify the service and a controlled queued delivery; only then set PUSH_BATCH_ENABLED=1 for the web process. Do not remove the worker while queued or ready records remain. The worker keeps processing pending records even when queueing is disabled.
+ 
+The Book webview requires its own authenticated summary proxy and popup; deploy it before enabling queueing. Build native iOS/Android only after the backend migration and Book integration have been validated. The existing patient API scoped deployment migration allowlist must be extended only for p0_app 0011. No changes to existing signing identity, access controls or notification read status.

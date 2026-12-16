@@ -67,7 +67,7 @@ def _android_push(token, title, body, data):
                 "token": token,
                 "notification": {"title": title, "body": body},
                 "data": message_data,
-                "android": {"priority": "high"},
+                "android": {"priority": "high", "notification": {"tag": f"aesthetic-{message_data.get('notification_id', '')}"}},
             }
         },
         timeout=20,
@@ -114,6 +114,7 @@ def _ios_push(token, title, body, data):
                 "apns-topic": topic,
                 "apns-push-type": "alert",
                 "apns-priority": "10",
+                "apns-collapse-id": f"aesthetic-{(data or {}).get('notification_id', '')}",
             },
             json=payload,
         )
@@ -128,19 +129,22 @@ def deliver_notification(notification):
     devices = PushDevice.objects.filter(user=notification.user, enabled=True)
     results = []
     config = push_configuration()
+    grouped = len(notification.push_batch_ids or []) >= 3
+    title = f"{len(notification.push_batch_ids)} neue Benachrichtigungen" if grouped else notification.title
+    body = "Bitte die App für alle Details öffnen." if grouped else notification.body
     for device in devices:
         if not config.get(device.platform):
             results.append({"device": device.pk, "platform": device.platform, "ok": False, "error": "provider_not_configured"})
             continue
         try:
-            data = {**(notification.data or {})}
-            if notification.deeplink:
+            data = {"push_batch": "1"} if grouped else {**(notification.data or {})}
+            if not grouped and notification.deeplink:
                 data["deeplink"] = notification.deeplink
             data["notification_id"] = str(notification.pk)
             if device.platform == "android":
-                result = _android_push(device.token, notification.title, notification.body, data)
+                result = _android_push(device.token, title, body, data)
             else:
-                result = _ios_push(device.token, notification.title, notification.body, data)
+                result = _ios_push(device.token, title, body, data)
             results.append({"device": device.pk, "platform": device.platform, **result})
         except Exception as exc:
             status_code = getattr(exc, "status_code", None)
@@ -156,19 +160,29 @@ def deliver_notification(notification):
 
     notification.push_attempted_at = timezone.now()
     notification.push_result = {"configured": config, "devices": results}
-    notification.save(update_fields=["push_attempted_at", "push_result"])
+    if grouped:
+        notification.push_result["batch_delivered"] = any(row.get("ok") for row in results)
+    fields = ["push_attempted_at", "push_result"]
+    if notification.push_state == "ready":
+        notification.push_state = "done"
+        fields.append("push_state")
+    notification.save(update_fields=fields)
     return notification.push_result
 
 
 def create_notification(user, title, body="", category="general", deeplink="", data=None, send_push=True):
+    # Do not enable queueing before the durable worker has been installed.
+    queued = bool(send_push and os.environ.get("PUSH_BATCH_ENABLED", "").lower() in {"1", "true", "yes"}
+                  and PushDevice.objects.filter(user=user, enabled=True).exists())
     item = AppNotification.objects.create(
         user=user,
+        push_state="queued" if queued else "",
         title=str(title)[:180],
         body=str(body)[:5000],
         category=category,
         deeplink=str(deeplink)[:240],
         data=data or {},
     )
-    if send_push:
+    if send_push and not queued:
         deliver_notification(item)
     return item

@@ -92,6 +92,9 @@ class AppNotification(models.Model):
     read_at = models.DateTimeField(null=True, blank=True)
     push_attempted_at = models.DateTimeField(null=True, blank=True)
     push_result = models.JSONField(default=dict, blank=True)
+    push_state = models.CharField(max_length=12, blank=True, default="", db_index=True)
+    push_batch_ids = models.JSONField(default=list, blank=True)
+    push_batch_seen_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

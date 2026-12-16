@@ -206,6 +206,7 @@ def internal_booking_notification(request):
         )
 
     push_deliveries = 0
+    queued_pushes = 0
     notifications = 0
     relay_data = {
         "booking_event": event,
@@ -240,6 +241,7 @@ def internal_booking_notification(request):
             data=relay_data,
         )
         notifications += 1
+        queued_pushes += int(getattr(item, "push_state", "") == "queued")
         push_deliveries += sum(
             1 for row in (item.push_result or {}).get("devices", []) if row.get("ok")
         )
@@ -251,6 +253,7 @@ def internal_booking_notification(request):
         "recipients": len(recipients),
         "notifications": notifications,
         "push_deliveries": push_deliveries,
+        "queued_pushes": queued_pushes,
         "missing_customer": missing_customer,
         "push": push_configuration(),
     })
@@ -273,3 +276,33 @@ def internal_referral_booking(request):
         str(data.get("booking_public_id") or ""),
     )
     return JsonResponse(result)
+
+
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
+def mobile_push_summaries(request):
+    user, error = _auth(request)
+    if error:
+        return error
+    pending = AppNotification.objects.filter(
+        user=user, push_batch_seen_at__isnull=True, push_result__batch_delivered=True,
+    )
+    if request.method == "POST":
+        payload = _json(request)
+        ids = payload.get("ids") if isinstance(payload, dict) else None
+        if not isinstance(ids, list) or not all(type(value) is int and value > 0 for value in ids):
+            return JsonResponse({"ok": False, "error": "invalid_ids"}, status=400)
+        pending.filter(pk__in=ids).update(push_batch_seen_at=timezone.now())
+        response = JsonResponse({"ok": True})
+    else:
+        batches = list(pending.order_by("created_at", "pk"))
+        ids = {value for batch in batches for value in batch.push_batch_ids}
+        items = {item.pk: item for item in AppNotification.objects.filter(user=user, pk__in=ids)}
+        response = JsonResponse({"ok": True, "batches": [
+            {"id": batch.pk, "notifications": [
+                {"id": item.pk, "title": item.title, "body": item.body, "created_at": item.created_at.isoformat()}
+                for value in batch.push_batch_ids if (item := items.get(value)) is not None
+            ]} for batch in batches
+        ]})
+    response["Cache-Control"] = "private, no-store"
+    return response
