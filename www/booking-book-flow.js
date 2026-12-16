@@ -91,6 +91,7 @@
     availability: [],
     dayIndex: 0,
     requestId: 0,
+    availabilityAbort: null,
     expandedAppointment: null,
     bookingAttempt: null,
     changingAppointment: null,
@@ -170,33 +171,53 @@
   async function loadAvailability(state, root) {
     const id = ++state.requestId;
     const { service, staff, changingAppointment } = state;
-    const exclude = changingAppointment ? '&exclude_appointment_id=' + encodeURIComponent(changingAppointment.id) : '';
+    if (!root || !service || !staff) return;
+    state.availabilityAbort?.abort();
+    const controller = new AbortController();
+    state.availabilityAbort = controller;
+    const timeout = setTimeout(() => controller.abort(), 30000);
+    state.availability = [];
     root.innerHTML = '<div class="book-slot-empty">Freie Termine werden geladen …</div>';
-    const today = new Date(clinicDateKey(new Date())+'T12:00:00Z');
-    const days = Array.from({ length: 91 }, (_, offset) => {
-      const d = new Date(today);
-      d.setUTCDate(today.getUTCDate() + offset);
-      return d.toISOString().slice(0,10);
-    });
-    const results = [];
-    let cursor = 0;
-    async function worker() {
-      while (cursor < days.length && id === state.requestId && root.isConnected) {
-        const day = days[cursor++];
-        try {
-          const data = await api(`/slots/?service_id=${encodeURIComponent(service.id)}&staff_id=${encodeURIComponent(staff.id)}&day=${encodeURIComponent(day)}${exclude}`);
-          const slots = (data.slots || []).filter(slot => !changingAppointment ||
-            Number(staff.id) !== Number(changingAppointment.staff_id) ||
-            Date.parse(slot) !== Date.parse(changingAppointment.starts_at));
-          if (slots.length) results.push({ date: day, slots });
-        } catch (_) {}
+    const day = clinicDateKey(new Date());
+    const exclude = changingAppointment ? '&exclude_appointment_id=' + encodeURIComponent(changingAppointment.id) : '';
+    try {
+      // The Book backend retrieves the vendor matrix for the entire range once.
+      // Keep this read local to the booking screen, not the global blocking layer.
+      const data = await api(`/slots/?service_id=${encodeURIComponent(service.id)}&staff_id=${encodeURIComponent(staff.id)}&day=${encodeURIComponent(day)}&days=91${exclude}`, {
+        signal: controller.signal, aplusSilent: true,
+      });
+      if (!Array.isArray(data.days) || data.range_days !== 91 || data.days.length !== 91 ||
+          data.days.some(item => !item || typeof item.date !== 'string' || !Array.isArray(item.slots))) {
+        throw new Error('invalid_availability_range');
       }
+      if (id !== state.requestId || !root.isConnected) return;
+      state.availability = data.days.map(item => ({
+        date: item.date,
+        slots: item.slots.filter(slot => !changingAppointment ||
+          Number(staff.id) !== Number(changingAppointment.staff_id) ||
+          Date.parse(slot) !== Date.parse(changingAppointment.starts_at)),
+      })).filter(item => item.slots.length).sort((a, b) => a.date.localeCompare(b.date));
+      state.dayIndex = 0;
+      renderAvailability(state, root);
+    } catch (error) {
+      if (id !== state.requestId || !root.isConnected) return;
+      const notice = document.createElement('div');
+      notice.className = 'book-error';
+      notice.setAttribute('role', 'alert');
+      notice.textContent = error.status === 401
+        ? 'Deine Anmeldung ist abgelaufen. Bitte melde dich erneut an.'
+        : 'Die freien Termine konnten gerade nicht geladen werden.';
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'book-back';
+      retry.textContent = 'Erneut versuchen';
+      retry.addEventListener('click', () => void loadAvailability(state, root));
+      notice.append(document.createElement('br'), retry);
+      root.replaceChildren(notice);
+    } finally {
+      clearTimeout(timeout);
+      if (state.availabilityAbort === controller) state.availabilityAbort = null;
     }
-    await Promise.all(Array.from({ length: 5 }, worker));
-    if (id !== state.requestId || !root.isConnected) return;
-    state.availability = results.sort((a, b) => a.date.localeCompare(b.date));
-    state.dayIndex = 0;
-    renderAvailability(state, root);
   }
 
   function renderAvailability(state, root) {
@@ -605,6 +626,7 @@
     const resetBooking = () => {
       if (mutationInFlight) return;
       state.requestId++;
+      state.availabilityAbort?.abort();
       state.service = null;
       state.staff = null;
       state.startsAt = '';
@@ -617,6 +639,7 @@
     const chooseStaff = (service, changingAppointment = null) => {
       if (mutationInFlight) return;
       state.requestId++;
+      state.availabilityAbort?.abort();
       state.service = service;
       state.staff = null;
       state.startsAt = '';
