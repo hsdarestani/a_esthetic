@@ -1,0 +1,91 @@
+name: Scoped progressive A+ booking web asset release
+on:
+  push:
+    branches: [release/progressive-booking-web-20261217]
+    paths: ['.github/workflows/release-progressive-booking-web-20261217.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: a-esthetic-customer-club-web-production
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1e3f4d8b472072cb81fa730826a753bdae83855a
+      - name: Validate exact tested booking asset
+        run: |
+          node --check www/booking-book-flow.js
+          test "$(git hash-object www/booking-book-flow.js)" = 9b63238e0a59966f84a326c8a4818e345e353822
+      - name: Publish only booking script and its index cache key
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          port: ${{ secrets.SERVER_PORT }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          command_timeout: 4m
+          script: |
+            set -euo pipefail
+            web=/opt/a-esthetic-web/site
+            backup_root=/opt/a-esthetic-web/remediation-rollbacks
+            install -d -m 0700 "$backup_root"
+            exec 9>"$backup_root/booking-assets.lock"
+            flock -n 9
+            test -f "$web/index.html" && test -f "$web/booking-book-flow.js"
+            test ! -L "$web/index.html" && test ! -L "$web/booking-book-flow.js"
+            old=$(git hash-object "$web/booking-book-flow.js")
+            case "$old" in
+              40bcd3db0eac00c945a0081bf3829f201330afed|a48122df10b987c1ac1575eb27c29274d395f821) ;;
+              *) echo "Unexpected live booking asset; no changes made. blob=$old"; exit 1 ;;
+            esac
+            backup=$(mktemp -d "$backup_root/progressive-XXXXXX")
+            cp -p "$web/index.html" "$backup/index.html"
+            cp -p "$web/booking-book-flow.js" "$backup/booking-book-flow.js"
+            cp -p "$backup/index.html" "$backup/index.new"
+            cp -p "$backup/booking-book-flow.js" "$backup/booking.new"
+            curl -fsSL --max-time 25 "https://raw.githubusercontent.com/hsdarestani/a_esthetic/1e3f4d8b472072cb81fa730826a753bdae83855a/www/booking-book-flow.js" > "$backup/booking.new"
+            test "$(git hash-object "$backup/booking.new")" = 9b63238e0a59966f84a326c8a4818e345e353822
+            python3 - "$backup/index.new" <<'PY'
+            from pathlib import Path
+            import sys
+            p=Path(sys.argv[1])
+            old=p.read_bytes()
+            tags=[b'booking-book-flow.js?v=20261126-patient-booking-v2', b'booking-book-flow.js?v=20261217-batch-availability-v1']
+            matches=[tag for tag in tags if old.count(tag)==1]
+            if len(matches)!=1:
+                raise SystemExit('Unexpected live index booking asset reference; no changes made')
+            new=old.replace(matches[0], b'booking-book-flow.js?v=20261217-progressive-availability-v2',1)
+            p.write_bytes(new)
+            PY
+            test "$(git hash-object "$web/booking-book-flow.js")" = "$old"
+            cmp -s "$backup/index.html" "$web/index.html"
+            cutover=0
+            rollback() {
+              rc=$?
+              if test "$rc" -ne 0 && test "$cutover" = 1; then
+                cp -p "$backup/booking-book-flow.js" "$backup/booking.rollback"
+                cp -p "$backup/index.html" "$backup/index.rollback"
+                mv -f "$backup/booking.rollback" "$web/booking-book-flow.js"
+                mv -f "$backup/index.rollback" "$web/index.html"
+                cmp -s "$backup/booking-book-flow.js" "$web/booking-book-flow.js" &&
+                  cmp -s "$backup/index.html" "$web/index.html" && echo 'APP_ASSET_ROLLBACK_VERIFIED'
+              fi
+              exit "$rc"
+            }
+            trap rollback EXIT
+            cutover=1
+            mv -f "$backup/booking.new" "$web/booking-book-flow.js"
+            mv -f "$backup/index.new" "$web/index.html"
+            curl -fsSL --max-time 15 'https://app.a-esthetic.de/?release=20261217-progressive-availability-v2' > "$backup/public-index"
+            grep -Fq 'booking-book-flow.js?v=20261217-progressive-availability-v2' "$backup/public-index"
+            curl -fsSL --max-time 15 'https://app.a-esthetic.de/booking-book-flow.js?v=20261217-progressive-availability-v2' > "$backup/public-booking"
+            test "$(git hash-object "$backup/public-booking")" = 9b63238e0a59966f84a326c8a4818e345e353822
+            echo 'APP_PROGRESSIVE_ASSET_LIVE_OK'
+            echo "APP_BOOKING_SOURCE_COMMIT=1e3f4d8b472072cb81fa730826a753bdae83855a"
+            echo 'NO_API_DB_NGINX_TLS_OR_OTHER_ASSET_CHANGES'
+            
