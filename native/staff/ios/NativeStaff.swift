@@ -188,7 +188,59 @@ struct StaffNativeScreen: View {
         if let timeKey { sbDraftTime = sbPickerBinding(timeKey,isDate:false).wrappedValue }
         sbPickerRequest = StaffFormPickerRequest(title:title,dateKey:dateKey,timeKey:timeKey)
     }
-    private func sbPickerPanel(_ request: StaffFormPickerRequest) -> some View {
+    // A block uses local wall-clock values, including on DST transition dates.
+    private func blockTimes(_ key: String) -> some View {
+        let start = state.values["start"] ?? ""
+        let selected = state.values[key] ?? ""
+        let isEnd = key == "end"
+        let slots = (0..<96).map { String(format:"%02d:%02d",$0 / 4,($0 % 4) * 15) }
+        let target = slots.contains(selected) ? selected : "10:00"
+        return ScrollViewReader { reader in
+            ScrollView {
+                LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:6),count:4),spacing:8) {
+                    ForEach(slots,id:\.self) { slot in
+                        let allowed = isEnd ? slot > start : slot < "23:45"
+                        let active = slot == selected
+                        Button {
+                            state.values[key] = slot
+                            if !isEnd && (state.values["end"] ?? "") <= slot,
+                               let next = slots.first(where: { $0 > slot }) {
+                                state.values["end"] = next
+                            }
+                            sbPickerRequest = nil
+                        } label: {
+                            Text(slot).font(.body.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.65)
+                                .frame(maxWidth:.infinity,minHeight:48)
+                                .foregroundColor(active ? Color.white : sbNavy)
+                                .background(active ? sbNavy : sbSection,in:RoundedRectangle(cornerRadius:11))
+                        }
+                        .buttonStyle(.plain).disabled(!allowed).opacity(allowed ? 1 : 0.32)
+                        .accessibilityAddTraits(active ? .isSelected : [])
+                        .id(slot)
+                    }
+                }.padding(12)
+            }
+            .onAppear { reader.scrollTo(target,anchor:.center) }
+        }
+        .navigationTitle(isEnd ? t("Endzeit","End time") : t("Startzeit","Start time"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement:.cancellationAction) {
+                Button(t("Abbrechen","Cancel")) { sbPickerRequest = nil }
+            }
+        }
+    }
+
+    @ViewBuilder private func sbPickerPanel(_ request: StaffFormPickerRequest) -> some View {
+        if text(state.screen,"formType") == "block", let key = request.timeKey {
+            NavigationStack { blockTimes(key) }
+                .presentationDetents([.medium,.large]).preferredColorScheme(.light)
+        } else {
+            standardPickerPanel(request)
+        }
+    }
+
+    private func standardPickerPanel(_ request: StaffFormPickerRequest) -> some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment:.leading,spacing:16) {
@@ -245,8 +297,11 @@ struct StaffNativeScreen: View {
     }
     @ViewBuilder private func sbFormFields(_ type:String) -> some View {
         if type == "block" {
-            sbDatePair("start",t("Startdatum und Uhrzeit","Start date and time"))
-            sbDatePair("end",t("Enddatum und Uhrzeit","End date and time"))
+            ForEach(["date","start","end"],id: \.self) { key in
+                if let field = items("fields").first(where: { text($0,"id") == key }) {
+                    sbField(field)
+                }
+            }
             HStack(spacing:15) { Image(systemName:"lock").frame(width:25); VStack(alignment:.leading,spacing:4) { Text(state.values["kind"] == "block" ? t("Zeitraum ist geblockt","Time is blocked") : t("Zeitraum ist nicht geblockt","Time is not blocked")).font(.system(size:16,weight:.bold)); Text(t("Aus: nur Notiz, keine Sperre","Off: note only, no blocking")).font(.caption).foregroundColor(.gray) }; Spacer(); Toggle("",isOn:Binding(get:{state.values["kind"] == "block"},set:{state.values["kind"]=$0 ? "block" : "note"})).labelsHidden().tint(Color(red:0,green:0.60,blue:0.78)) }.foregroundColor(sbNavy).padding(.horizontal,19).frame(minHeight:68)
             sbSectionTitle(t("Anwendung der Notiz","Apply note to"))
             Text(t("Für den ausgewählten Behandler","For the selected provider")).font(.subheadline).foregroundColor(sbNavy).padding(16)
