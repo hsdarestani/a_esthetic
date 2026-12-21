@@ -373,6 +373,54 @@ public final class NativeStaffPlugin extends Plugin {
     }
     private JSONObject sbFind(JSONArray fields,String key){for(int i=0;i<fields.length();i++){JSONObject f=fields.optJSONObject(i);if(f!=null&&key.equals(f.optString("id")))return f;}return new JSONObject();}
     private void sbSection(LinearLayout body,String title){TextView label=text(title,17,NAVY,false);label.setGravity(Gravity.CENTER_VERTICAL);label.setPadding(dp(19),0,dp(19),0);label.setBackgroundColor(SB_SECTION);body.addView(label,new LinearLayout.LayoutParams(-1,dp(54)));}
+    private void showBlockTimes(String key, EditText input) {
+        boolean isEnd = "end".equals(key);
+        String selected = input.getText().toString();
+        String start = edits.get("start").getText().toString();
+        ScrollView scroll = new ScrollView(getActivity());
+        LinearLayout grid = column();
+        grid.setPadding(dp(8),dp(8),dp(8),dp(8));
+        grid.setBackgroundColor(Color.WHITE);
+        scroll.addView(grid);
+        String title = isEnd ? (sbEnglish ? "End time" : "Endzeit") : (sbEnglish ? "Start time" : "Startzeit");
+        AlertDialog picker = new AlertDialog.Builder(getActivity()).setTitle(title)
+            .setView(scroll).setNegativeButton(sbEnglish ? "Cancel" : "Abbrechen",null).create();
+        int anchor = 10;
+        for (int h = 0; h < 24; h++) {
+            LinearLayout line = row();
+            for (int m = 0; m < 60; m += 15) {
+                String slot = String.format(java.util.Locale.ROOT,"%02d:%02d",h,m);
+                boolean allowed = isEnd ? slot.compareTo(start)>0 : !slot.equals("23:45");
+                boolean active = selected.equals(slot);
+                if (active) anchor = h;
+                TextView cell = text(slot,15,active ? Color.WHITE : NAVY,active);
+                cell.setGravity(Gravity.CENTER);
+                cell.setSingleLine(true);
+                cell.setMinHeight(dp(48));
+                cell.setPadding(0,0,0,0);
+                if (Build.VERSION.SDK_INT >= 26) cell.setAutoSizeTextTypeUniformWithConfiguration(11,16,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+                cell.setBackground(background(active ? NAVY : SB_SECTION,11));
+                cell.setSelected(active);
+                cell.setEnabled(allowed);
+                cell.setFocusable(allowed);
+                cell.setAlpha(allowed ? 1f : .32f);
+                final int next = h*60+m+15;
+                if (allowed) cell.setOnClickListener(v -> {
+                    input.setText(slot);
+                    EditText end = edits.get("end");
+                    if (!isEnd && end.getText().toString().compareTo(slot)<=0)
+                        end.setText(String.format(java.util.Locale.ROOT,"%02d:%02d",next/60,next%60));
+                    picker.dismiss();
+                });
+                weight(line,cell);
+            }
+            add(grid,line,6);
+        }
+        track(picker,null);
+        picker.show();
+        View target = grid.getChildAt(anchor);
+        scroll.post(() -> scroll.scrollTo(0,Math.max(0,target.getTop()-scroll.getHeight()/2+target.getHeight()/2)));
+    }
     private void configureSbPicker(EditText input,String key){
         boolean date=key.equals("date");
         input.setFocusable(false);input.setCursorVisible(false);input.setShowSoftInputOnFocus(false);
@@ -400,7 +448,23 @@ public final class NativeStaffPlugin extends Plugin {
         String section=booking?(english?"Booking info":"Buchungsinformationen"):type.equals("availability")?(english?"Working hours":"Arbeitszeiten"):"Details";sbSection(body,section);
         if(!s.optString("message").isEmpty()){boolean warning=s.optBoolean("bookingWarning");TextView msg=text(s.optString("message"),14,warning?Color.rgb(160,28,40):NAVY,warning);msg.setPadding(dp(19),dp(12),dp(19),dp(12));msg.setBackgroundColor(warning?Color.rgb(255,235,238):SB_SECTION);if(warning){root.addView(msg,1);}else add(body,msg,0);}
         JSONArray fields=list(s,"fields");Runnable[] reopen={null};
-        if(block){sbDatePair(body,fields,"start",english?"Start date and time":"Startdatum und Uhrzeit",false);sbDatePair(body,fields,"end",english?"End date and time":"Enddatum und Uhrzeit",true);
+        if(block){
+            for(String key : new String[]{"date","start","end"}){
+                JSONObject field = sbFind(fields,key);
+                LinearLayout line = row();
+                line.setPadding(dp(16),dp(5),dp(16),dp(5));
+                String label = field.optString("label");
+                weight(line,text(label,16,NAVY,false));
+                EditText input = sbInput(key,field.optString("value"),label);
+                input.setMinHeight(dp(48));
+                input.setGravity(Gravity.CENTER);
+                input.setBackground(background(SB_SECTION,10));
+                if (!key.equals("date")) input.setOnClickListener(v -> showBlockTimes(key,input));
+                line.addView(input,new LinearLayout.LayoutParams(dp(128),-2));
+                line.setOnClickListener(v -> input.performClick());
+                add(body,line,0);
+                sbDivider(body);
+            }
             LinearLayout lock=row();lock.setPadding(dp(19),dp(11),dp(19),dp(11));lock.addView(text("♙",21,NAVY,false),new LinearLayout.LayoutParams(dp(28),dp(36)));LinearLayout copy=column();copy.setPadding(dp(14),0,0,0);boolean blocked="block".equals(sbFind(fields,"kind").optString("value"));choices.put("kind",blocked?"block":"note");TextView state=text(blocked?(english?"Time is blocked":"Zeitraum ist geblockt"):(english?"Time is not blocked":"Zeitraum ist nicht geblockt"),16,NAVY,true);add(copy,state,4);add(copy,text(english?"Off: note only, no blocking":"Aus: nur Notiz, keine Sperre",13,MUTED,false),0);lock.addView(copy,new LinearLayout.LayoutParams(0,-2,1));Switch toggle=new Switch(getContext());toggle.setChecked(blocked);toggle.setContentDescription(english?"Time is blocked":"Zeitraum ist geblockt");toggle.setOnCheckedChangeListener((b,on)->{choices.put("kind",on?"block":"note");state.setText(on?(english?"Time is blocked":"Zeitraum ist geblockt"):(english?"Time is not blocked":"Zeitraum ist nicht geblockt"));});lock.addView(toggle);add(body,lock,0);sbSection(body,english?"Apply note to":"Anwendung der Notiz");
         }
         for(int i=0;i<fields.length();i++){
