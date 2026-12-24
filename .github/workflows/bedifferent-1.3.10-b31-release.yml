@@ -191,7 +191,7 @@ jobs:
             APP=/opt/bedifferent-temp
             SERVICE=bedifferent-temp
             EXPECTED=${{ needs.gate.outputs.sha }}
-            BASE=78e379534b551e669efacf142b83d25733fd25e5
+            BASE=1ac0ced5f9801c41f2cef11d749f3d28d92748a7
             NEW="$APP/releases/1.3.10-b31-${{ github.run_id }}"
             phase=preflight
             switched=0
