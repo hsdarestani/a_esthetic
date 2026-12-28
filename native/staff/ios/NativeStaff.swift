@@ -193,13 +193,13 @@ struct StaffNativeScreen: View {
         let start = state.values["start"] ?? ""
         let selected = state.values[key] ?? ""
         let isEnd = key == "end"
-        let slots = (0..<96).map { String(format:"%02d:%02d",$0 / 4,($0 % 4) * 15) }
+        let slots = (0..<288).map { String(format:"%02d:%02d",$0 / 12,($0 % 12) * 5) }
         let target = slots.contains(selected) ? selected : "10:00"
         return ScrollViewReader { reader in
             ScrollView {
                 LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:6),count:4),spacing:8) {
                     ForEach(slots,id:\.self) { slot in
-                        let allowed = isEnd ? slot > start : slot < "23:45"
+                        let allowed = isEnd ? slot > start : slot < "23:55"
                         let active = slot == selected
                         Button {
                             state.values[key] = slot

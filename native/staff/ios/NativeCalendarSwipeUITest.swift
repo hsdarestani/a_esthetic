@@ -1,6 +1,28 @@
 import XCTest
 
 final class NativeCalendarSwipeUITest: XCTestCase {
+    func testTreatmentBufferAndFreeGap() throws {
+        continueAfterFailure = false
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource:"02e-buffer", withExtension:"json"))
+        let app = XCUIApplication()
+        app.launchEnvironment["APLUS_NATIVE_QA_FIXTURE"] = try Data(contentsOf:fixture).base64EncodedString()
+        app.launch()
+        let treatment = app.buttons["calendar-event-appointment:44"].firstMatch
+        let buffer = app.buttons["calendar-event-buffer:44"].firstMatch
+        let block = app.buttons["calendar-event-block-info:91"].firstMatch
+        XCTAssertTrue(buffer.waitForExistence(timeout:15))
+        XCTAssertTrue(treatment.label.contains("30 min"))
+        XCTAssertTrue(buffer.label.contains("Pufferzeit 10 min"))
+        XCTAssertTrue(buffer.label.contains("15:00") && buffer.label.contains("15:10"))
+        XCTAssertEqual(treatment.frame.maxY, buffer.frame.minY, accuracy:1)
+        XCTAssertEqual(buffer.frame.height, treatment.frame.height / 3, accuracy:1)
+        XCTAssertEqual(block.frame.minY - buffer.frame.maxY, treatment.frame.height / 6, accuracy:1.5)
+        let shot = XCTAttachment(screenshot:app.screenshot())
+        shot.name = "Buffer and five-minute gap"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     func testWeekSwipeMovesColumnsButNotRuler() throws {
         continueAfterFailure = false
         let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "02b-calendar-week", withExtension: "json"))

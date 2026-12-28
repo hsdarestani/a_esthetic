@@ -385,14 +385,15 @@ public final class NativeStaffPlugin extends Plugin {
         String title = isEnd ? (sbEnglish ? "End time" : "Endzeit") : (sbEnglish ? "Start time" : "Startzeit");
         AlertDialog picker = new AlertDialog.Builder(getActivity()).setTitle(title)
             .setView(scroll).setNegativeButton(sbEnglish ? "Cancel" : "Abbrechen",null).create();
-        int anchor = 10;
-        for (int h = 0; h < 24; h++) {
+        int anchor = 30;
+        for (int r = 0; r < 72; r++) {
+            int h = r / 3;
             LinearLayout line = row();
-            for (int m = 0; m < 60; m += 15) {
+            for (int m = r%3*20; m < r%3*20+20; m += 5) {
                 String slot = String.format(java.util.Locale.ROOT,"%02d:%02d",h,m);
-                boolean allowed = isEnd ? slot.compareTo(start)>0 : !slot.equals("23:45");
+                boolean allowed = isEnd ? slot.compareTo(start)>0 : !slot.equals("23:55");
                 boolean active = selected.equals(slot);
-                if (active) anchor = h;
+                if (active) anchor = r;
                 TextView cell = text(slot,15,active ? Color.WHITE : NAVY,active);
                 cell.setGravity(Gravity.CENTER);
                 cell.setSingleLine(true);
@@ -404,7 +405,7 @@ public final class NativeStaffPlugin extends Plugin {
                 cell.setEnabled(allowed);
                 cell.setFocusable(allowed);
                 cell.setAlpha(allowed ? 1f : .32f);
-                final int next = h*60+m+15;
+                final int next = h*60+m+5;
                 if (allowed) cell.setOnClickListener(v -> {
                     input.setText(slot);
                     EditText end = edits.get("end");

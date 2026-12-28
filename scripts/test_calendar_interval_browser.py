@@ -28,7 +28,9 @@ try:
                 start_at:'2026-12-14T10:00:00+01:00',end_at:'2026-12-15T17:00:00+01:00',editable:false};
             window.selected=[];
             createCalendar(document.querySelector('#calendar'),{
-              api:async()=>({appointments:[],blocks:[source],availability:[]}),
+              api:async()=>({appointments:[{id:44,staff_id:1,customer_name:'Test',service_name:'Test',date:'2026-12-30',
+                start_at:'2026-12-30T14:30:00+01:00',end_at:'2026-12-30T15:10:00+01:00',treatment_end_at:'2026-12-30T15:00:00+01:00'}],
+                blocks:[source,{id:91,staff_id:1,kind:'block',date:'2026-12-30',start:'15:15',end:'15:30',text:'Pause'}],availability:[]}),
               catalog:{providers:[{id:1,name:'Demo',services:[]}],services:[]},
               escape:s=>String(s).replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;'),
               select:item=>selected.push(item),add:()=>{},error:e=>{throw e}
@@ -79,6 +81,19 @@ try:
             scroll.evaluate("e=>e.scrollTop=9*60*1.24")
             assert scroll.evaluate("e=>e.scrollTop")>600
             page.screenshot(path=args.output/"web-after-week.png")
+            page.locator("[data-cal-mode]").select_option("day")
+            day.fill("2026-12-30")
+            buffer=page.locator(".mw-cal-buffer")
+            buffer.wait_for()
+            buffer.scroll_into_view_if_needed()
+            treatment=page.locator(".mw-cal-appointment").bounding_box()
+            gap=page.locator("[data-cal-item='block:91']").bounding_box()["y"]
+            box=buffer.bounding_box()
+            assert abs(treatment["y"]+treatment["height"]-box["y"])<.2, (box,treatment)
+            assert abs(box["height"]-12.4)<.2 and abs(gap-box["y"]-box["height"]-6.2)<.2, (box,gap)
+            buffer.tap()
+            page.wait_for_function("selected.at(-1).id===44 && selected.at(-1).type==='appointment'")
+            assert page.evaluate("selected.at(-1).end_at")=="2026-12-30T15:10:00+01:00"
             print("PASS Chromium staff fallback daily/weekly interval, geometry, day switch and immutable selection")
         browser.close()
 finally:

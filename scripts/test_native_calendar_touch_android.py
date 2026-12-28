@@ -78,6 +78,29 @@ def main():
         adb("shell", "am", "start", "-W", "-n", f"{package}/.MainActivity",
             "--es", "APLUS_NATIVE_QA_FIXTURE", payload)
 
+    if len(interval_fixtures)>1:
+        launch(interval_fixtures[1])
+        wait_for_calendar_focus(package)
+        for _ in range(25):
+            img=screenshot()
+            def rows_for(color):
+                return [y for y in range(img.height) if img.getpixel((int(img.width*.69),y))==color]
+            blue, orange, blocked = map(rows_for, [(0,125,166),(255,158,72),(227,171,91)])
+            if blue and orange and blocked and min(blocked)>max(orange):
+                break
+            time.sleep(1)
+        img.save("artifacts/android-buffer.png")
+        assert blue and orange and blocked, "Missing treatment, buffer or blocked period"
+        # Sample broad, flat parts of each painted band away from the title.
+        treatment_height=max(blue)-min(blue)+1
+        assert abs(min(orange)-max(blue)-2)<5
+        assert abs(max(orange)-min(orange)+1-treatment_height/3)<5
+        assert abs(min(blocked)-max(orange)-3-treatment_height/6)<5
+        adb("logcat","-c")
+        adb("shell","input","tap",img.width//2,(min(orange)+max(orange))//2)
+        time.sleep(1)
+        assert actions()[-1:]==["appointment:44"], actions()
+        print("PASS Android buffer pixels, 5-minute gap and appointment selection")
     launch(fixture)
     for attempt in range(36):
         before = screenshot()

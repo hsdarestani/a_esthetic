@@ -1,4 +1,4 @@
-import {createCalendar, dateLabel, today, intervalPresentation} from './calendar.mjs';
+import {createCalendar, dateLabel, today, intervalPresentation, appointmentParts} from './calendar.mjs';
 
 const esc = value => String(value ?? '').replace(/[&<>'"]/g, ch =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', "'":'&#39;', '"':'&quot;'}[ch]));
@@ -389,8 +389,9 @@ export function mountWorkspace({root, token, identity, origin, logout}) {
   }
 
   function showCalendarItem(item) {
-    const interval=intervalPresentation(item);
-    const range=interval.multiDay ? interval.intervalLabel : displayDay(item.date)+' · '+item.start+'–'+item.end;
+    const [clinical,buffer]=item.type==='appointment' ? appointmentParts(item) : [item];
+    const interval=intervalPresentation(clinical);
+    const range=interval.multiDay ? interval.intervalLabel : displayDay(item.date)+' · '+clinical.start+'–'+clinical.end;
     if (item.type !== 'appointment') {
       const editable = item.editable;
       const dialog = openSheet(item.type === 'note'?'Kalendernotiz':'Gesperrte Zeit',
@@ -401,7 +402,7 @@ export function mountWorkspace({root, token, identity, origin, logout}) {
     }
     const dialog = openSheet('Termindetails', `<div class="mw-detail">
       <h3>${esc(item.customer_name)}</h3><p>${esc(item.service_name)}</p>
-      <p>${esc(range)}<br>${esc(item.staff_name)}</p>
+      <p>${esc(range)}${buffer?' · '+clinical.duration+' Min.<br>Pufferzeit '+esc(intervalPresentation(buffer).intervalLabel)+' · '+buffer.duration+' Min.':''}<br>${esc(item.staff_name)}</p>
       <p class="mw-tag">${esc(labels[item.status] || item.status)}</p>
       ${item.credit_pending?'<p>Die Paketgutschrift wird geprüft.</p>':''}
       ${item.source_managed?'<p>Änderungen sind im angebundenen Buchungssystem möglich.</p>':''}
@@ -492,18 +493,18 @@ export function mountWorkspace({root, token, identity, origin, logout}) {
     const dialog = openSheet(kind === 'note' ? 'Kalendernotiz' : 'Zeit sperren', formWrap(
       select('Behandler','staff_id',item ? catalog.providers.filter(row => row.id === item.staff_id) : catalog.providers, provider) +
       input('Datum','date',`type="date" value="${esc(date)}" required`) +
-      `<div class="mw-pair">${input('Beginn','start',`type="time" step="900" required value="${esc(item?.start || '10:00')}"`)}
-      ${input('Ende','end',`type="time" step="900" required value="${esc(item?.end || '11:00')}"`)}</div>` +
+      `<div class="mw-pair">${input('Beginn','start',`type="time" step="300" required value="${esc(item?.start || '10:00')}"`)}
+      ${input('Ende','end',`type="time" step="300" required value="${esc(item?.end || '11:00')}"`)}</div>` +
       input(kind === 'note'?'Notiz':'Grund','text',`maxlength="120" value="${esc(item?.text || '')}" ${kind === 'note'?'required':''}`) +
       (item ? '<button class="mw-danger" type="button" data-block-delete>Eintrag löschen</button>' : ''),
     ));
     bindCommand(dialog, 'block/', form => ({
-      ...Object.fromEntries(new FormData(form)), operation:item?'update':'create', kind, ...(item?{id:item.id}:{}),
+      ...Object.fromEntries(new FormData(form)), operation:item?'update':'create', kind, ...(item?{id:item.id,revision:item.revision}:{}),
     }));
     dialog.querySelector('[data-block-delete]')?.addEventListener('click', () => {
       const confirm = openSheet('Eintrag löschen', formWrap('<p>Diesen Kalendereintrag entfernen?</p>'));
       confirm.querySelector('[type=submit]').textContent = 'Löschen bestätigen';
-      bindCommand(confirm,'block/',() => ({operation:'delete',staff_id:item.staff_id,id:item.id}));
+      bindCommand(confirm,'block/',() => ({operation:'delete',staff_id:item.staff_id,id:item.id,revision:item.revision}));
     });
   }
 

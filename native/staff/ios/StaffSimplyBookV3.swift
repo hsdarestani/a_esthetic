@@ -403,16 +403,16 @@ struct StaffSimplyBookV3: View {
                     .offset(y: CGFloat(quarter) * hourHeight / 4)
                     .allowsHitTesting(false)
             }
-            ForEach(0..<(hourCount*2), id: \.self) { slot in
-                let slotTime = String(format: "%02d:%02d", firstHour+slot/2, (slot%2)*30)
-                Color.clear.frame(width: width, height: hourHeight / 2)
+            ForEach(0..<(hourCount*4), id: \.self) { slot in
+                let slotTime = String(format: "%02d:%02d", firstHour+slot/4, (slot%4)*15)
+                Color.clear.frame(width: width, height: hourHeight / 4)
                     .modifier(StaffCalendarTap(router: calendarTouches, priority: 0,
                                                label: t("Zeit", "Time") + " " + slotTime,
                                                identifier: "calendar-slot-\(index)-\(slotTime)") {
                         let staff = mode == "provider" ? text(column, "ref") : selectedProvider
                         fire("slot:" + text(column, "date") + ":" + slotTime + ":" + staff)
                     })
-                    .offset(y: CGFloat(slot) * hourHeight / 2)
+                    .offset(y: CGFloat(slot) * hourHeight / 4)
             }
             ForEach(Array(events.filter { number($0,"column") == index }.enumerated()), id: \.offset) { order, event in
                 appointmentBlock(event, columnWidth: width, priority: order + 1)
@@ -434,11 +434,14 @@ struct StaffSimplyBookV3: View {
         let inset: CGFloat = min(3, width / 4)
         let height = max(1, CGFloat(max(1,finish-start)) * hourHeight / 60)
         let kind = text(event,"kind")
+        let isBuffer = kind == "buffer"
         let isNote = kind == "note"
         let isAppointment = kind == "appointment"
         let title = text(event,"title")
         let detail = text(event,"detail")
-        let displayTitle = isAppointment && !detail.isEmpty ? title+" / "+detail : title
+        let duration = text(event,"duration")
+        let name = isAppointment && !detail.isEmpty ? title+" / "+detail : title
+        let displayTitle = isAppointment && !duration.isEmpty ? duration+" · "+name : name
         let multiDay = event["multiDay"] as? Bool ?? false
         let marker = text(event,"continuationLabel")
         let before = event["continuesBefore"] as? Bool ?? false
@@ -447,13 +450,16 @@ struct StaffSimplyBookV3: View {
         let compactTitle = (before ? "↑ " : "") + displayTitle + (after ? " ↓" : "")
         let id = text(event, "id")
         return VStack(alignment: isAppointment ? .leading : .center, spacing: 2) {
-                if height >= 14 {
+                if isBuffer && height >= 10 {
+                    Text(title+" · "+time)
+                        .font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                } else if height >= 14 {
                     Text(compactTitle)
                         .font(.system(size: 11, weight: .semibold))
                         .lineLimit(height >= 39 ? 2 : 1)
                         .truncationMode(.tail)
                 }
-                if height >= 55 {
+                if !isBuffer && height >= 55 {
                     if !marker.isEmpty {
                         Text(marker).font(.system(size: 10, weight: .semibold)).lineLimit(1)
                     }
@@ -473,9 +479,9 @@ struct StaffSimplyBookV3: View {
             }
             .foregroundStyle(isAppointment ? Color.white : ink)
             .padding(.horizontal, 4)
-            .padding(.top, 2)
+            .padding(.top, isBuffer ? 0 : 2)
             .frame(width: max(1,width-2*inset), height: height, alignment: .topLeading)
-            .background(isAppointment ? appointmentBlue : isNote ? Color(red: 1, green: 214.0/255, blue: 133.0/255) : kind == "block" ? Color(red: 227.0/255, green: 171.0/255, blue: 91.0/255) : amber)
+            .background(isAppointment ? appointmentBlue : isBuffer ? Color(red: 1, green: 158.0/255, blue: 72.0/255) : isNote ? Color(red: 1, green: 244.0/255, blue: 172.0/255) : kind == "block" ? Color(red: 227.0/255, green: 171.0/255, blue: 91.0/255) : amber)
             .clipShape(RoundedRectangle(cornerRadius: 3))
             .overlay(RoundedRectangle(cornerRadius: 3).stroke(.white.opacity(0.65), lineWidth: 0.6))
             .overlay(alignment: .bottomTrailing) {
@@ -487,8 +493,8 @@ struct StaffSimplyBookV3: View {
             }
             .clipped()
         .modifier(StaffCalendarTap(router: calendarTouches, priority: priority,
-                                   label: title + " " + time + " " + marker, identifier: "calendar-event-" + id) {
-            if !id.isEmpty { fire(id) }
+                                   label: displayTitle + " " + time + " " + marker, identifier: "calendar-event-" + id) {
+            if !id.isEmpty { fire(event["action"] as? String ?? id) }
         })
         .offset(x: CGFloat(lane) * width + inset, y: CGFloat(start-firstMinute) * hourHeight / 60)
     }

@@ -15,13 +15,15 @@ assert 'float h=Math.max(1f,yFor(end)-y);' in android
 assert 'let height = max(1, CGFloat(max(1,finish-start)) * hourHeight / 60)' in ios
 assert 'canvas.clipRect(left+1,y+1,right-1,y+h-1);' in android
 assert '"office"' not in android and 'fire("office")' not in ios
-assert 'color=Color.rgb(255,214,133)' in android
+assert 'color=Color.rgb(255,244,172)' in android
 assert 'color=Color.rgb(227,171,91)' in android
 assert 'appointmentBlue = Color(red: 0.0/255, green: 125.0/255, blue: 166.0/255)' in ios
 assert '.foregroundStyle(isAppointment ? Color.white : ink)' in ios
-assert '.background(isAppointment ? appointmentBlue : isNote ?' in ios
-assert 'green: 214.0/255, blue: 133.0/255' in ios
+assert '.background(isAppointment ? appointmentBlue : isBuffer ?' in ios
+assert 'green: 244.0/255, blue: 172.0/255' in ios
 assert 'red: 227.0/255, green: 171.0/255, blue: 91.0/255' in ios
+assert 'color=Color.rgb(255,158,72)' in android
+assert 'green: 158.0/255, blue: 72.0/255' in ios
 assert 'fab.setBackground(oval(BLUE))' in android
 assert '.background(blue, in: Circle())' in ios
 # Daily ruler and grid must share one physical vertical scroll owner.
@@ -47,7 +49,7 @@ if len(sys.argv)>1:
     from PIL import Image
     from collections import Counter
     pixels = Counter(Image.open(sys.argv[1]).convert('RGB').getdata())
-    for name,color in [('appointment',(0,125,166)),('note',(255,214,133)),('block',(227,171,91))]:
+    for name,color in [('appointment',(0,125,166)),('note',(255,244,172)),('block',(227,171,91))]:
         count=pixels[color]
         assert count>=100, (name,color,count)
         print('RENDERED_PALETTE',name,color,count)

@@ -236,3 +236,10 @@
 }
 #app :where(button, .core-nav, .mw-row, .mw-static-row, .card) { min-width: 0; }
 #app :where(button, .core-nav, .mw-row, .mw-static-row) :where(strong, span, small) { max-width: 100%; }
+
+.mw-cal-event.mw-cal-buffer {
+  box-sizing:border-box; min-height:0; padding:0 3px; white-space:nowrap; text-overflow:ellipsis;
+  font-size:10px; font-weight:700; color:#40260c; border:0; border-radius:2px;
+  background:repeating-linear-gradient(135deg,#ff9e48 0 5px,#ffb66f 5px 9px);
+}
+.mw-cal-event.mw-cal-note {background:#fff4ac; color:#443813; border-color:#c5ab37}

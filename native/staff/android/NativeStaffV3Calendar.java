@@ -536,13 +536,17 @@ final class NativeStaffV3Calendar {
                 boolean isAppointment="appointment".equals(kind);
                 int color=isAppointment?APPOINTMENT_BLUE:AMBER;
                 int textColor=isAppointment?Color.WHITE:INK;
-                if("note".equals(kind))color=Color.rgb(255,214,133);
+                boolean isBuffer="buffer".equals(kind);
+                if(isBuffer)color=Color.rgb(255,158,72);
+                if("note".equals(kind))color=Color.rgb(255,244,172);
                 if("block".equals(kind))color=Color.rgb(227,171,91);
                 fill(canvas,color,left,y+1,right,y+h-1,d(2));
                 String title=str(event,"title");
                 String detail=str(event,"detail");
                 String time=str(event,"start")+" – "+str(event,"end");
                 String displayTitle=isAppointment&&!detail.isEmpty()?title+" / "+detail:title;
+                String duration=str(event,"duration");
+                if(isAppointment&&!duration.isEmpty())displayTitle=duration+" · "+displayTitle;
                 boolean multiDay=event.optBoolean("multiDay");
                 boolean before=event.optBoolean("continuesBefore"),after=event.optBoolean("continuesAfter");
                 String marker=str(event,"continuationLabel");
@@ -551,7 +555,8 @@ final class NativeStaffV3Calendar {
                 // Paint strictly within the actual time interval, including short and adjacent bookings.
                 int saved=canvas.save();
                 canvas.clipRect(left+1,y+1,right-1,y+h-1);
-                if(h>=d(14))label(canvas,displayTitle,tx,y+d(13),labelWidth,11,true,h>=d(39)?2:1,textColor);
+                if(isBuffer && h>=d(10))label(canvas,title+" · "+time,tx,y+h/2+d(3),labelWidth,10,true,1,textColor);
+                else if(h>=d(14))label(canvas,displayTitle,tx,y+d(13),labelWidth,11,true,h>=d(39)?2:1,textColor);
                 if(multiDay){
                     // Keep short segments clipped to their original geometry.
                     if(h>=d(84)){
@@ -561,14 +566,14 @@ final class NativeStaffV3Calendar {
                     }else if(h>=d(55)){
                         label(canvas,marker,tx,y+h-d(7),labelWidth,10,true,1,textColor);
                     }
-                }else if(h>=d(55))label(canvas,time,tx,y+h-d(7),labelWidth,10,false,1,textColor);
+                }else if(!isBuffer && h>=d(55))label(canvas,time,tx,y+h-d(7),labelWidth,10,false,1,textColor);
                 // Edge symbols remain visible even if the viewport clips the title.
                 if(h>=d(14)){
                     if(before)label(canvas,"↑",right-d(13),y+d(12),d(10),10,true,1,textColor);
                     if(after)label(canvas,"↓",right-d(13),y+h-d(4),d(10),10,true,1,textColor);
                 }
                 canvas.restoreToCount(saved);
-                String id=str(event,"id");
+                String id=event.optString("action",str(event,"id"));
                 if(!id.isEmpty())hitTargets.add(new TouchTarget(new RectF(left,y,right,y+h),id));
             }
             paint.setColor(LINES);canvas.drawLine(0,0,0,getHeight(),paint);
@@ -585,7 +590,7 @@ final class NativeStaffV3Calendar {
                 if(target.bounds.contains(x,y))return target.action;
             }
             int minutes=hourStart*60+(int)(y/hourHeight*60f);
-            minutes=Math.min(hourEnd*60-30,(minutes/30)*30);
+            minutes=Math.min(hourEnd*60-15,(minutes/15)*15);
             String time=String.format(Locale.ROOT,"%02d:%02d",minutes/60,minutes%60);
             String staff="provider".equals(mode())?str(column,"ref"):selectedProvider();
             return "slot:"+str(column,"date")+":"+time+":"+staff;

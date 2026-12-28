@@ -60,6 +60,22 @@ export function calendarDaySpan(item, day, firstMinute=0, lastMinute=1440, langu
     ...intervalPresentation(item,language)};
 }
 
+// Split only an explicit, interior treatment endpoint. The original reservation
+// remains the sole editable record. Never infer a historical buffer from today's catalog.
+export function appointmentParts(item) {
+  const end_at = item.reserved_end_at || item.end_at;
+  const full = {...item, end_at, type:'appointment'};
+  const from = Date.parse(item.start_at), until = Date.parse(end_at);
+  const split = Date.parse(item.treatment_end_at);
+  if (!(from < split && split < until)) return [full];
+  const clock = calendarEndpoint(item.treatment_end_at);
+  return [
+    {...full, end_at:item.treatment_end_at, end:clock.time, duration:Math.round((split-from)/60000)},
+    {...full, type:'buffer', start_at:item.treatment_end_at, start:clock.time, date:clock.date,
+      duration:Math.round((until-split)/60000)},
+  ];
+}
+
 function dailySpan(item, day) {
   const span=calendarDaySpan(item,day);
   return span ? {...item,...span} : null;
@@ -218,12 +234,18 @@ export function createCalendar(container, {api, catalog, escape, select, add, er
       const periods = schedule.flatMap(row => row.ranges).map(range =>
         `<div class="mw-working" style="top:${minutes(range.start)*PX}px;height:${(minutes(range.end)-minutes(range.start))*PX}px"></div>`).join('');
       const events = packEvents([
-        ...appointments.map(item => dailySpan({...item, type:'appointment'},col.date)),
+        ...appointments.flatMap(appointmentParts).map(item => dailySpan(item,col.date)),
         ...blocks.map(item => dailySpan({...item, type:item.kind},col.date)),
       ].filter(Boolean));
       return `<div class="mw-cal-column">${periods}${events.map(item => {
+        if (item.type === 'buffer') {
+          const label = 'Pufferzeit ' + item.duration + ' Min. · ' + item.intervalLabel;
+          return `<button type="button" class="mw-cal-event mw-cal-buffer" data-cal-item="appointment:${item.id}"
+            style="top:${item.lower*PX}px;height:${(item.upper-item.lower)*PX}px;left:${100*item.lane/item.lanes}%;width:${100/item.lanes}%"
+            aria-label="${escape(label)}" title="${escape(label)}">${escape(label)}</button>`;
+        }
         const title = item.type === 'appointment' ? item.customer_name : item.text;
-        const label = item.type === 'appointment' ? item.service_name : item.kind === 'note' ? 'Notiz' : 'Gesperrt';
+        const label = item.type === 'appointment' ? (item.duration ? item.duration+' Min. · ' : '')+item.service_name : item.kind === 'note' ? 'Notiz' : 'Gesperrt';
         const geometry = `top:${item.lower*PX}px;height:${(item.upper-item.lower)*PX}px;left:${100*item.lane/item.lanes}%;width:${100/item.lanes}%`;
         return `<button type="button" class="mw-cal-event mw-cal-${item.type}${item.multiDay ? ' mw-cal-multiday' : ''}" data-cal-item="${item.type}:${item.id}" style="${geometry}"
           aria-label="${escape(`${item.multiDay ? item.intervalLabel : item.start} · ${title} · ${label} ${item.continuationLabel}`)}" title="${escape(item.intervalLabel+' '+item.continuationLabel)}">

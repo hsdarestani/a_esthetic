@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {writeFileSync} from 'node:fs';
 import {calendarDaySpan, intervalPresentation, calendarInterval} from '../www/mobile/calendar.mjs';
 import {buildNativeCalendarTimeline, packCalendarLanes} from '../www/mobile/native-calendar-layout.mjs';
 
@@ -157,3 +158,28 @@ assert.equal(calendarInterval({start_at:'2026-10-25T00:30:00Z',end_at:'2026-10-2
 assert.equal(intervalPresentation(station,'en').intervalLabel,'14/12/2026 10:00 – 15/12/2026 17:00');
 assert.equal(station.end_at,'2026-12-15T17:00:00+01:00','input timestamp is not mutated');
 console.log('PASS shared native/web multi-day intervals, 15/30/45/60/240 minute geometry, intermediate days, exclusive midnight, month/year boundaries, Berlin DST, German/English labels and source editability');
+
+const date='2026-12-30';
+const clinical={...appointment(44,date,'14:30','15:10'),treatment_end_at:date+'T14:00:00Z',
+  reserved_end_at:date+'T15:10:00+01:00'};
+const fixture={appointments:[clinical],blocks:[{id:91,staff_id:1,kind:'block',date,start:'15:15',end:'15:30',text:'Pause'},
+  {id:92,staff_id:1,kind:'note',date,start:'15:30',end:'16:00',text:'Rückruf'}],
+  availability:[{date,staff_id:1,ranges:[{start:'10:00',end:'18:00'}]}]};
+for(const mode of ['day','week','provider','service']){
+  const timeline=buildNativeCalendarTimeline({date,mode,providers,services,provider:'1',service:'10',calendar:fixture});
+  assert.deepEqual(timeline.events.map(e=>[e.kind,e.lower,e.upper,e.lanes]),[
+    ['appointment',870,900,1],['buffer',900,910,1],['block',915,930,1],['note',930,960,1]]);
+  assert.equal(timeline.appointmentCount,1);
+  assert.equal(timeline.events[0].duration,'30 min');
+  assert.equal(timeline.events[1].title,'Pufferzeit 10 min');
+  assert.equal(timeline.events[1].action,'appointment:44');
+  if(mode==='day' && process.env.APLUS_NATIVE_QA_FIXTURES){
+    const screen={title:'Kalender',timeline:{...timeline,language:'de'},activeTab:'calendar',tabs:[],actions:[],fields:[],rows:[]};
+    writeFileSync(process.env.APLUS_NATIVE_QA_FIXTURES+'/02e-buffer.json',JSON.stringify({screen,calendar:screen,actions:{}}));
+  }
+}
+for(const treatment_end_at of [undefined,'bad',clinical.start_at,clinical.end_at,date+'T16:00:00+01:00']){
+  const {events}=buildNativeCalendarTimeline({date,calendar:{appointments:[{...clinical,treatment_end_at}]}});
+  assert.deepEqual(events.map(e=>[e.kind,e.lower,e.upper]),[['appointment',870,910]]);
+}
+console.log('PASS 30 December: 30 minutes treatment, 10 buffer, 5 free, 15 blocked in all views');

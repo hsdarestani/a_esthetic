@@ -1,6 +1,6 @@
 // One screen/state controller; all controls are rendered by UIKit/SwiftUI or
 // Android Views. No staff HTML, browser navigation or web forms are mounted.
-import { today, startWeek, shiftDay, calendarDaySpan, intervalPresentation } from './calendar.mjs';
+import { today, startWeek, shiftDay, calendarDaySpan, intervalPresentation, appointmentParts } from './calendar.mjs';
 import { buildNativeCalendarTimeline } from './native-calendar-layout.mjs';
 
 // Keep form input semantics identical in SwiftUI and Android native controls.
@@ -128,7 +128,7 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
     });
     if(!response.ok){
       let message=tr('Vorgang konnte nicht abgeschlossen werden.','Unable to complete request.')+' (HTTP '+response.status+')';
-      let blockedBooking=false;
+      let blockedBooking=false, stale=false;
       // Book already returns staff-safe validation messages. Preserve them for booking actions.
       if(['book/appointment/','book/block/'].includes(path) && [400,409].includes(response.status)){
         message=tr('Bitte prüfen Sie Zeitraum und aktuellen Kalenderstand.','Check the time range and refresh the calendar.');
@@ -136,12 +136,13 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
           const failure=await response.json();
           if(typeof failure?.message==='string' && failure.message.trim()) {
             message=failure.message.trim().slice(0,500);
+            stale=failure.error==='stale_revision' || /zwischenzeitlich|neu laden|bereits abgesagt/i.test(message);
             blockedBooking=Boolean(data && ['create','update'].includes(data.operation) &&
               (failure.error==='blocked_time' || /\bgesperrt\b|\bblocked\b/i.test(failure.message)));
           }
         } catch(_) { /* retain the generic status if the response is not JSON */ }
       }
-      const err=new Error(message);err.status=response.status;err.blockedBooking=blockedBooking;throw err;
+      const err=new Error(message);err.status=response.status;err.stale=stale;err.blockedBooking=blockedBooking;throw err;
     }
     return response.json();
   }
@@ -590,15 +591,19 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
     appointment=await getAppointment(id);
     let contact={};
     if(appointment.customer_id){try { const detail=await book('patient/'+appointment.customer_id+'/'); contact=detail.patient||{}; } catch(err) { if(err.status!==404) throw err; }}
-    const treatment=intervalPresentation(appointment,language,appointment.treatment_end_at||appointment.end_at);
-    const reserved=intervalPresentation(appointment,language);
-    const hasBuffer=treatment.endLabel!==reserved.endLabel;
+    const [clinical,buffer]=appointmentParts(appointment);
+    const treatment=intervalPresentation(clinical,language);
+    const reserved=intervalPresentation(appointment,language,appointment.reserved_end_at||appointment.end_at);
     return render(view(appointment.customer_name,{
       subtitle:displayCopy(appointment.service_name), scroll,
       message:appointmentSourceMessage(appointment),
       rows:[
         {...row('',appointment.date+' · '+treatment.intervalLabel,appointment.staff_name),...(treatment.multiDay?{label:treatment.intervalLabel}:{})},
-        ...(hasBuffer?[row('',tr('Reserviert bis','Reserved until'),reserved.endLabel)]:[]),
+        ...(buffer?[
+          row('',tr('Behandlungsdauer','Treatment duration'),clinical.duration+' min'),
+          row('',tr('Pufferzeit','Buffer'),intervalPresentation(buffer,language).intervalLabel+' · '+buffer.duration+' min'),
+          row('',tr('Reserviert bis','Reserved until'),reserved.endLabel),
+        ]:[]),
         row('',tr('Status','Status'),appointment.status),row('',tr('Notiz','Note'),appointment.notes||''),
         row('',tr('Patient','Patient'),appointment.customer_name),row('',tr('Telefon','Phone'),contact.phone||tr('Nicht angegeben','Not provided')),row('','E Mail',contact.email||tr('Nicht angegeben','Not provided')),
       ],actions:[...(['new','confirmed'].includes(appointment.status)&&appointment.date>=today()?[row('appointment-reminder',tr('App Erinnerung senden','Send app reminder'))]:[]),...(contact.phone?[row('appointment-call',tr('Patient anrufen','Call patient')),row('appointment-whatsapp',tr('WhatsApp Erinnerung vorbereiten','Prepare WhatsApp reminder'))]:[]),...(appointment.customer_id?[row('patient:'+appointment.customer_id,tr('Patientenakte öffnen','Open patient record'))]:[]),...(appointment.source_managed && !(admin&&appointment.source_editable)
@@ -1352,7 +1357,8 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
       if(!active)return;
       if(err.status===401){await destroy();logout();return;}
       if(restoring)throw err;
-      if(err.status===409 && ['confirm-cancel','save-block-edit','remove-block','save-edit'].includes(id)){
+      if(err.status===409 && (err.stale || ['confirm-cancel','remove-block'].includes(id))){
+        invalidateCalendar();
         transition=null;
         history.length=0;
         return await render(view(tr('Änderung nicht übernommen','Change not saved'),{

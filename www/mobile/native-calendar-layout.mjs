@@ -1,5 +1,5 @@
 // A+ Esthetic native admin calendar model. Pure transformation only; never writes Book.
-import {shiftDay, startWeek, minutes, calendarDaySpan} from './calendar.mjs';
+import {shiftDay, startWeek, minutes, calendarDaySpan, appointmentParts} from './calendar.mjs';
 
 // Previously approved fixed admin calendar window; identical every weekday.
 export const VISIBLE_START_HOUR = 10;
@@ -64,15 +64,21 @@ export function buildNativeCalendarTimeline({date,mode='day',providers=[],servic
   for(const [index,col] of columns.entries()){
     const colEvents=[];
     for(const item of bookings){
-      const span=calendarDaySpan(item,col.date,WINDOW_START,WINDOW_END,language);
-      if(!span || !matching(item,mode,col,provider,service))continue;
-      colEvents.push({
-        id:'appointment:'+item.id,kind:'appointment',date:col.date,column:index,
-        ...span,
-        title:String(item.customer_name||''),detail:serviceDisplayName(item.service_name),
-        meta:String(item.staff_name||''),start:span.startTime,
-        end:span.endTime,status:String(item.status||''),
-      });
+      if(!matching(item,mode,col,provider,service) || item.status==='cancelled')continue;
+      for(const part of appointmentParts(item)){
+        const span=calendarDaySpan(part,col.date,WINDOW_START,WINDOW_END,language);
+        if(!span)continue;
+        const buffer=part.type==='buffer';
+        const duration=part.duration ? part.duration+' min' : '';
+        const title=buffer ? (language==='en'?'Buffer ':'Pufferzeit ')+duration : String(item.customer_name||'');
+        colEvents.push({
+          id:part.type+':'+item.id,kind:part.type,date:col.date,column:index,...span,
+          ...(buffer ? {action:'appointment:'+item.id} : {}),
+          title,detail:buffer?'':serviceDisplayName(item.service_name),
+          duration,meta:String(item.staff_name||''),start:span.startTime,
+          end:span.endTime,status:String(item.status||''),
+        });
+      }
     }
     for(const item of blocks){
       const span=calendarDaySpan(item,col.date,WINDOW_START,WINDOW_END,language);
