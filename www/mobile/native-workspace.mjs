@@ -89,7 +89,7 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
   function getCalendarWeek(day) {
     const key=startWeek(day);
     const cached=calendarCache.get(key);
-    if(cached && Date.now()-cached.at<45000)return Promise.resolve(cached.data);
+    if(cached && Date.now()-cached.at<5000)return Promise.resolve(cached.data);
     if(calendarInFlight.has(key))return calendarInFlight.get(key);
     const epoch=calendarEpoch;
     const pending=book('calendar/?start='+key+'&days=7').then(data=>{
@@ -120,21 +120,22 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
     {...row('patients',tr('Patienten','Patients')),icon:'person.2'},
     {...row('settings',tr('Einstellungen','Settings')),icon:'gearshape'},
   ];
-  async function request(path, data, prefix='/api/mobile/staff/') {
+  async function request(path, data, prefix='/api/mobile/staff/', signal=requests.signal) {
     requests.signal.throwIfAborted();
     const response = await fetch(origin+prefix+path,{
       method:data ? 'POST':'GET', headers:{Authorization:'Bearer '+token,Accept:'application/json','Content-Type':'application/json'},
-      cache:'no-store', signal:requests.signal, ...(data?{body:JSON.stringify(data)}:{}),
+      cache:'no-store', signal, ...(data?{body:JSON.stringify(data)}:{}),
     });
     if(!response.ok){
       let message=tr('Vorgang konnte nicht abgeschlossen werden.','Unable to complete request.')+' (HTTP '+response.status+')';
       let blockedBooking=false;
       // Book already returns staff-safe validation messages. Preserve them for booking actions.
-      if(path==='book/appointment/' && [400,409].includes(response.status)){
+      if(['book/appointment/','book/block/'].includes(path) && [400,409].includes(response.status)){
+        message=tr('Bitte prüfen Sie Zeitraum und aktuellen Kalenderstand.','Check the time range and refresh the calendar.');
         try {
           const failure=await response.json();
           if(typeof failure?.message==='string' && failure.message.trim()) {
-            message=failure.message.trim().slice(0,500)+' (HTTP '+response.status+')';
+            message=failure.message.trim().slice(0,500);
             blockedBooking=Boolean(data && ['create','update'].includes(data.operation) &&
               (failure.error==='blocked_time' || /\bgesperrt\b|\bblocked\b/i.test(failure.message)));
           }
@@ -145,13 +146,61 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
     return response.json();
   }
   const pendingCommands = new Map();
+  // The relay can lose its response after Book has committed. Replay the
+  // exact command once, never a validation conflict or a different revision.
+  async function calendarWrite(path, body) {
+    for(let attempt=0;attempt<2;attempt++){
+      const controller=new AbortController();
+      const abort=()=>controller.abort();
+      requests.signal.addEventListener('abort',abort,{once:true});
+      const deadline=setTimeout(abort,16000);
+      try {
+        const reply=await request(path,body,undefined,controller.signal);
+        if(reply?.ok!==true)throw new TypeError('Missing confirmation');
+        return reply;
+      } catch(error) {
+        if(requests.signal.aborted || (error.status && error.status<500))throw error;
+        if(attempt)throw new Error(tr('Keine Bestätigung erhalten. Bitte prüfen Sie den Kalender. Ein erneuter Versuch verwendet denselben Auftrag.','Confirmation unavailable. Check the calendar. Retrying uses the same request.'));
+      } finally {
+        clearTimeout(deadline);
+        requests.signal.removeEventListener('abort',abort);
+      }
+    }
+  }
   async function command(path, payload, keyName='key') {
     const fingerprint=JSON.stringify([path,payload]);
     const key=pendingCommands.get(fingerprint)||uuid();
     pendingCommands.set(fingerprint,key);
-    const reply=await request(path,{...payload,[keyName]:key});
-    pendingCommands.delete(fingerprint);
-    return reply;
+    const body={...payload,[keyName]:key};
+    const calendar=['book/block/','book/appointment/'].includes(path);
+    try {
+      if(calendar)await plugin.render({screen:view(tr('Wird gespeichert …','Saving …'),{busy:true,actions:[],tabs:[],screenKey:uuid()})});
+      const reply=calendar?await calendarWrite(path,body):await request(path,body);
+      pendingCommands.delete(fingerprint);
+      return reply;
+    } catch(error) {
+      if(calendar)invalidateCalendar();
+      if(error.status>=400 && error.status<500)pendingCommands.delete(fingerprint);
+      throw error;
+    }
+  }
+  async function afterCalendarWrite(){
+    invalidateCalendar();
+    appointmentsById.clear();
+    blockById.clear();
+    history.length=0;
+    calendarScreen=null;
+    transition=null;
+    appointment=currentBlock=null;
+    // A failed read must never restore a form whose write succeeded.
+    try { return await screen('calendar'); }
+    catch(error) {
+      if(!active || error.status===401)throw error;
+      return render(view(tr('Gespeichert','Saved'),{
+        message:tr('Die Änderung ist gespeichert. Bitte laden Sie den Kalender neu.','Saved. Reload the calendar to see the change.'),
+        actions:[row('calendar',tr('Kalender neu laden','Reload calendar'))],
+      }),{replace:true});
+    }
   }
   const book = (path,data) => request('book/'+path,data);
   const office = (path,data) => request('office/'+path,data);
@@ -527,7 +576,7 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
     }));
   }
   function appointmentSourceMessage(item) {
-    if(!item.source_managed)return '';
+    if(!item.source_managed || item.management_system==='Book')return '';
     if(['queued','sending'].includes(item.sync_state))return tr('Bestätigung durch SimplyBook steht aus.','Awaiting SimplyBook confirmation.');
     if(['review','blocked'].includes(item.sync_state))return tr('SimplyBook konnte die Buchung nicht bestätigen. Bitte den Buchungsstatus prüfen.','SimplyBook could not confirm the booking. Check its status.');
     if(admin&&item.source_editable)return tr('Terminzeit und Absage werden zuerst in SimplyBook bestätigt.','Rescheduling and cancellation are confirmed in SimplyBook first.');
@@ -810,6 +859,8 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
   async function handle(event,{restoring=false}={}) {
     if(!active || (busy && !restoring) || (event.screenKey && event.screenKey!==current.screenKey))return;
     const id=event.id, fields={...(event.values||{})};
+    if(['confirm-cancel','save-block-new','save-block-edit','remove-block'].includes(id)
+       && !current.actions?.some(action=>action.id===id))return;
     // Office is deliberately unavailable in the mobile workspace; retain web/API business logic.
     if(/^(office$|intakes$|intake-(?:next|prev|reviews|review|link)|filter-intakes$|submission(?:-|:)|billing(?:-|:)|invoice-(?!pdf:)|add-(?:invoice|manual|material)-line|save-(?:billing-settings|verified-line|manual-line|material-line)|delete-line)/.test(id))return;
     const wasBusy=busy, previousTransition=transition;
@@ -844,7 +895,8 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
           return await screen('home');
         }
         transition=null;
-        if(previous.screen){
+        if(previous.screen?.timeline){applyRoute(previous.location);invalidateCalendar();await screen('calendar');}
+        else if(previous.screen){
           await plugin.render({screen:previous.screen,calendar:previous.calendarScreen});
           if(!active)return;
           current=previous.screen;
@@ -859,6 +911,7 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
         return;
       }
       if(['home','calendar','patients','identity-review','settings','services'].includes(id)){
+        if(id==='calendar')invalidateCalendar();
         if(id==='patients'||id==='billing-search')search='';
         if(id==='patients')patientPage=1;
         if(id==='intakes'){intakeSearch='';intakeStatus='';intakePage=1;intakeFrom='';intakeTo='';}
@@ -1081,14 +1134,14 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
       }
       if(['save-block-new','save-block-edit','remove-block'].includes(id)){
         if(id==='remove-block'){
-          await command('book/block/',{operation:'delete',staff_id:currentBlock.staff_id,id:currentBlock.id});
+          await command('book/block/',{operation:'delete',staff_id:currentBlock.staff_id,id:currentBlock.id,revision:currentBlock.revision});
         } else {
           if(!fields.date||!fields.staff_id||!['note','block'].includes(fields.kind)||!fields.start||!fields.end||fields.start>=fields.end||(fields.kind==='note'&&!String(fields.text||'').trim()))throw new Error(tr('Bitte Datum, Behandler, Zeitraum und Notiz prüfen.','Check date, provider, time range and note.'));
-          await command('book/block/',{...fields,staff_id:Number(fields.staff_id),operation:id==='save-block-new'?'create':'update',...(id==='save-block-edit'?{id:currentBlock.id}:{})});
+          await command('book/block/',{...fields,staff_id:Number(fields.staff_id),operation:id==='save-block-new'?'create':'update',...(id==='save-block-edit'?{id:currentBlock.id,revision:currentBlock.revision}:{})});
           date=fields.date;
+          if(providerFilter!=='all')providerFilter=String(fields.staff_id);
         }
-        invalidateCalendar();
-        return await screen('calendar');
+        return await afterCalendarWrite();
       }
       if(id==='availability')return await availabilityForm();
       if(id==='load-availability'){if(!fields.date||!fields.staff_id)throw new Error(tr('Bitte Behandler und Datum auswählen.','Choose provider and date.'));date=fields.date;return await availabilityForm(fields.staff_id,true);}
@@ -1194,11 +1247,11 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
             actions:[row('calendar',tr('Zurück zum Kalender','Back to calendar'))],
           }));
         }
-        return await screen('calendar');
+        return await afterCalendarWrite();
       }
       if(id==='cancel-appointment')return await render(view(tr('Absage bestätigen','Confirm cancellation'),{
         subtitle:appointment.customer_name,actions:[row('confirm-cancel',tr('Termin absagen','Cancel appointment'))]}));
-      if(id==='confirm-cancel'){await command('book/appointment/',{operation:'cancel',id:appointment.id,revision:appointment.revision});appointmentsById.clear();invalidateCalendar();return await screen('calendar');}
+      if(id==='confirm-cancel'){await command('book/appointment/',{operation:'cancel',id:appointment.id,revision:appointment.revision});date=appointment.date;return await afterCalendarWrite();}
       if(['upload-pdf','upload-photo','take-photo'].includes(id))return await upload(id,event);
       if(id==='note')return await render(view(tr('Neue Notiz','New note'),{fields:[value('title',tr('Titel','Title')),value('note',tr('Notiz','Note'))],actions:[row('save-note',tr('Speichern','Save'))]}));
       if(id==='save-note'){await command('book/record-note/',{customer_id:patient.patient.id,...fields});patientSection='records';recordPage=1;return await showPatient(patient.patient.id,{reset:false});}
@@ -1299,6 +1352,13 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
       if(!active)return;
       if(err.status===401){await destroy();logout();return;}
       if(restoring)throw err;
+      if(err.status===409 && ['confirm-cancel','save-block-edit','remove-block','save-edit'].includes(id)){
+        transition=null;
+        history.length=0;
+        return await render(view(tr('Änderung nicht übernommen','Change not saved'),{
+          message:err.message,actions:[row('calendar',tr('Aktuellen Kalender öffnen','Open current calendar'))],
+        }),{replace:true});
+      }
       if(origin.location)applyRoute(origin.location);
       ({patient,appointment,currentBlock,currentService,selectedRecord,currentPatientAccount}=origin.models);
       calendarScreen=origin.calendarScreen;
@@ -1319,6 +1379,21 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
       }
     }
   }
+  let refreshTimer, checking=false;
+  async function refreshVisible(){
+    if(!active || busy || checking || !current.timeline || globalThis.document?.hidden)return;
+    const visible=current, epoch=calendarEpoch, key=startWeek(date);
+    const previous=calendarCache.get(key)?.data;
+    checking=true;
+    try {
+      const fresh=await book('calendar/?start='+key+'&days=7');
+      if(!active || busy || visible!==current || epoch!==calendarEpoch)return;
+      calendarCache.set(key,{at:Date.now(),data:fresh});
+      if(JSON.stringify(previous)!==JSON.stringify(fresh))await screen('calendar');
+    }catch(error){
+      if(active && error.status===401){await destroy();logout();}
+    }finally{checking=false;}
+  }
   let presented = false;
   let initialSnapshot;
   const openInitial=async()=>{
@@ -1332,6 +1407,8 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
   function destroy(){
     if(closing)return closing;
     active=false;
+    clearInterval(refreshTimer);
+    globalThis.document?.removeEventListener('visibilitychange',refreshVisible);
     requests.abort();
     signal?.removeEventListener('abort',cancel);
     queuedRoute=null;
@@ -1401,6 +1478,10 @@ export async function mountNativeWorkspace({token, identity, origin, logout, ini
     throw error;
   } finally {
     busy=false;
+  }
+  if(active && globalThis.document?.addEventListener){
+    globalThis.document.addEventListener('visibilitychange',refreshVisible);
+    refreshTimer=setInterval(refreshVisible,8000);
   }
   function open(route){
     if(!active)return;

@@ -1,0 +1,21 @@
+name: Staff calendar retries and refresh
+on:
+  push:
+    branches: [release/esthetic-calendar-p0-20261228]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --check www/mobile/native-workspace.mjs
+          node scripts/test_native_staff_controller.mjs
+          TZ=America/Los_Angeles node scripts/test_native_calendar_layout.mjs
+          python3 scripts/test_native_calendar_colors.py
+          python3 scripts/store_positioning_check.py
+          node --test scripts/test-mobile-lifecycle.js scripts/test-android-system-back.js

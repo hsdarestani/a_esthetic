@@ -196,7 +196,7 @@ assert.match(current.message,/15[- ]minute increments/);
 assert.equal(calendarCommands.length,beforeBooking);
 bookingFailure=true;
 await click('save-new',bookingFields);
-assert.match(current.message,/Patient, Behandlung oder Behandler ist nicht verfügbar.*HTTP 400/);
+assert.match(current.message,/Patient, Behandlung oder Behandler ist nicht verfügbar/);
 bookingFailure=false;
 bookingBlocked=true;
 await click('save-new',{...bookingFields,start:'12:00'});
@@ -219,6 +219,42 @@ assert.equal(current.formType,'block');
 assert.equal(current.fields.find(f=>f.id==='kind').value,'note');
 capture('04-block');
 assert.ok(!current.fields.find(f=>f.id==='staff_id').options.some(o=>o.value==='2'),'imported provider unavailable for local blocks');
+const realFetch=globalThis.fetch, attempts=[];
+let failRead=false, failWrite=true, releaseWrite;
+globalThis.fetch=async (url,opts)=>{
+  if(url.includes('/block/') && opts.body){
+    attempts.push(JSON.parse(opts.body));
+    if(failWrite)return {ok:false,status:409,json:async()=>({message:'In diesem Zeitraum gibt es bereits einen Termin.'})};
+    if(attempts.length===2){
+      await new Promise(resolve=>{releaseWrite=resolve;});
+      throw new TypeError('response lost');
+    }
+    failRead=true;
+    return {ok:true,json:async()=>({ok:true,id:99,replayed:true})};
+  }
+  if(failRead && url.includes('/calendar/'))throw new TypeError('calendar offline');
+  return realFetch(url,opts);
+};
+const blockFields={staff_id:'1',kind:'block',date:'16.05.2027',start:'09:30',end:'11:30'};
+await click('save-block-new',blockFields);
+assert.match(current.message,/bereits einen Termin/);
+assert.doesNotMatch(current.message,/409/);
+assert.equal(attempts.length,1);
+failWrite=false;
+const originalKey=current.screenKey;
+await click('save-block-new',blockFields,{screenKey:originalKey});
+assert.equal(current.busy,true);
+await click('save-block-new',blockFields,{screenKey:originalKey});
+assert.equal(attempts.length,2);
+releaseWrite();
+await pause();
+assert.equal(attempts.length,3);
+assert.deepEqual(attempts[1],attempts[2]);
+assert.equal(current.title,'Saved');
+assert.ok(!current.actions.some(row=>row.id==='save-block-new'));
+globalThis.fetch=realFetch;
+await click('calendar');
+await click('date:2026-11-23');
 await click('calendar');
 await click('settings');
 await click('services');
@@ -461,6 +497,18 @@ await click('calendar');await click('appointment:44');await click('edit-appointm
 assert.ok(current.fields.find(f=>f.id==='customer_id').options.some(o=>o.value==='23'));
 await click('save-edit',{date:'23.11.2026',start:'11:00',staff_id:'1',service_id:'1'});
 assert.equal(calendarCommands.at(-1).body.customer_id,23);
+await click('appointment:44');
+await click('cancel-appointment');
+const beforeCancel=calendarCommands.length;
+const confirmEvent={id:'confirm-cancel',screenKey:current.screenKey};
+onAction(confirmEvent);
+onAction(confirmEvent);
+await pause();
+await click('confirm-cancel');
+assert.equal(calendarCommands.length,beforeCancel+1);
+assert.equal(calendarCommands.at(-1).body.revision,'synthetic-revision');
+assert.equal(calendarCommands.at(-1).body.operation,'cancel');
+assert.ok(current.timeline);
 await native.destroy();localBooking=false;omitCurrentPatient=false;
 native=await mountNativeWorkspace({token:'synthetic-test-token',identity:{role:'doctor',name:'Demo Doctor'},
   origin:'https://example.test',logout:()=>{}});
