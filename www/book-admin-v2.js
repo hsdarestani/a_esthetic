@@ -135,12 +135,14 @@
   function calendarTimeline(data) {
     const appointments = list(data.appointments, data.bookings);
     const blocks = list(data.blocks);
+    const buffers = list(data.buffers);
     const ranges = list(data.ranges);
     remember(appointments);
     const allTimes = [];
     ranges.forEach(r => { if (mins(r.start) != null) allTimes.push(mins(r.start)); if (mins(r.end) != null) allTimes.push(mins(r.end)); });
     appointments.forEach(a => { if (mins(a.start) != null) allTimes.push(mins(a.start)); if (mins(a.end) != null) allTimes.push(mins(a.end)); });
     blocks.forEach(b => { if (mins(b.start) != null) allTimes.push(mins(b.start)); if (mins(b.end) != null) allTimes.push(mins(b.end)); });
+    buffers.forEach(b => { if (mins(b.start) != null) allTimes.push(mins(b.start)); if (mins(b.end) != null) allTimes.push(mins(b.end)); });
     let start = allTimes.length ? Math.floor((Math.min(...allTimes) - 30) / 60) * 60 : 8 * 60;
     let end = allTimes.length ? Math.ceil((Math.max(...allTimes) + 30) / 60) * 60 : 20 * 60;
     start = Math.max(6 * 60, start); end = Math.min(23 * 60, Math.max(start + 8 * 60, end));
@@ -151,6 +153,10 @@
       const s = mins(r.start), e = mins(r.end); if (s == null || e == null) return '';
       return `<div class="ba-working" style="top:${pct(s,start,span)}%;height:${Math.max(1,pct(e,start,span)-pct(s,start,span))}%"></div>`;
     }).join('');
+    const bufferHtml = buffers.map(b => {
+      const s = mins(b.start), e = mins(b.end); if (s == null || e == null) return '';
+      return `<div class="ba-buffer" style="top:${pct(s,start,span)}%;height:${Math.max(2.2,pct(e,start,span)-pct(s,start,span))}%"><b>Pufferzeit</b><small>${esc(b.start)}–${esc(b.end)} · ${esc(b.duration_minutes)} Min.</small></div>`;
+    }).join('');
     const blockHtml = blocks.map(b => {
       const s = mins(b.start), e = mins(b.end); if (s == null || e == null) return '';
       return `<div class="ba-block" style="top:${pct(s,start,span)}%;height:${Math.max(2.2,pct(e,start,span)-pct(s,start,span))}%">${esc(b.start)}–${esc(b.end)} ${esc(b.note ? 'Notiz' : 'Gesperrt')}</div>`;
@@ -160,7 +166,7 @@
       const durationEnd = e != null && e > s ? e : s + 30;
       return `<button type="button" class="ba-event" data-ba-appointment="${esc(a.id)}" style="top:${pct(s,start,span)}%;height:${Math.max(4.8,pct(durationEnd,start,span)-pct(s,start,span))}%"><strong>${esc(a.start)} · ${esc(a.customer_name)}</strong><span>${esc(a.service_name)}</span><small>${esc(statusLabel(a.status))}</small></button>`;
     }).join('');
-    return `<div class="ba-calendar"><div class="ba-axis">${labels.join('')}</div><div class="ba-track">${working}${blockHtml}${events}</div></div>`;
+    return `<div class="ba-calendar"><div class="ba-axis">${labels.join('')}</div><div class="ba-track">${working}${bufferHtml}${blockHtml}${events}</div></div>`;
   }
 
   function datePretty(value) {
