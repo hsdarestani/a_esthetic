@@ -1,0 +1,26 @@
+name: Read-only calendar delivery audit
+on:
+  push:
+    branches: [ops/calendar-p0-delivery-audit]
+permissions:
+  contents: read
+concurrency:
+  group: a-esthetic-mobile-api-production
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          port: ${{ secrets.SERVER_PORT }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          script: |
+            set -euo pipefail
+            cd /opt/a-esthetic-mobile
+            systemctl is-active a-esthetic-mobile
+            sha256sum p0_app/mobile_staff_views.py p0_app/package_bridge_views.py
+            if test -d .git; then git rev-parse HEAD; fi
+            journalctl -u a-esthetic-mobile --since '2026-12-27 15:19 UTC' --no-pager | awk '/WORKER TIMEOUT/ {w++} /staff.*(block|appointment).*503/ {f++} END {print "worker timeouts",w+0,"staff503",f+0}'
