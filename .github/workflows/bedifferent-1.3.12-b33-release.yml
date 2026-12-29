@@ -26,8 +26,8 @@ jobs:
           pull="$(curl -fsS --retry 3 "$repo/pulls/55")"
           jq -e '.merged and .base.ref=="main" and .head.sha=="8b3df0f5efb08a8af0e0513245bac510b23d1ffb"' <<< "$pull" >/dev/null
           sha="$(jq -er .merge_commit_sha <<< "$pull")"
-          qa="$(curl -fsS --retry 3 "$repo/actions/runs/52550953328")"
-          jq -e '.head_sha=="1afab49197bb9123c8d0f785d2f261806602156a" and .conclusion=="success"' <<< "$qa" >/dev/null
+          qa="$(curl -fsS --retry 3 "$repo/actions/runs/52555720194")"
+          jq -e '.head_sha=="8c03ee4fef25a2e8bdb6b8f6e4de20f3984dbd6f" and .conclusion=="success"' <<< "$qa" >/dev/null
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
           commit="$(curl -fsS --retry 3 --max-time 25 "$repo/commits/$sha")"
           test "$(jq -r .sha <<< "$commit")" = "$sha"
