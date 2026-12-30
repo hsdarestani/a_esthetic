@@ -22,16 +22,13 @@ jobs:
         id: source
         run: |
           set -euo pipefail
-          repo=https://api.github.com/repos/hsdarestani/aymantraining
-          pull="$(curl -fsS --retry 3 "$repo/pulls/55")"
-          jq -e '.merged and .base.ref=="main" and .head.sha=="8b3df0f5efb08a8af0e0513245bac510b23d1ffb"' <<< "$pull" >/dev/null
-          sha="$(jq -er .merge_commit_sha <<< "$pull")"
-          qa="$(curl -fsS --retry 3 "$repo/actions/runs/52555720194")"
-          jq -e '.head_sha=="8c03ee4fef25a2e8bdb6b8f6e4de20f3984dbd6f" and .conclusion=="success"' <<< "$qa" >/dev/null
+          pull="$(curl -fsS --retry 3 "$repo/pulls/56")"
+          jq -e '.merged and .base.ref=="main" and .merge_commit_sha=="99126e2b17f915d43014c05e63f3df0e14ee22df" and .head.sha=="b63761227db29f738aeaf744c3802d4cdd1a772c"' <<< "$pull" >/dev/null
+          sha="99126e2b17f915d43014c05e63f3df0e14ee22df"
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
           commit="$(curl -fsS --retry 3 --max-time 25 "$repo/commits/$sha")"
           test "$(jq -r .sha <<< "$commit")" = "$sha"
-          test "$(jq -r .commit.tree.sha <<< "$commit")" = 9e718a9b3c12354b1925f4ce0e379e9b18ee3d15
+          test "$(jq -r .commit.tree.sha <<< "$commit")" = 73aededcc831a3d050f0273acafeb089feb1b86e
           main="$(curl -fsS --retry 3 --max-time 25 "$repo/commits/main" | jq -er .sha)"
           test "$main" = "$sha"
           required=(
