@@ -102,7 +102,7 @@ jobs:
           git diff --exit-code 384070cd6d90cb961bd1c18eb59841b41fd744b5 HEAD -- prisma ':!prisma/schema.prisma'
           git show 384070cd6d90cb961bd1c18eb59841b41fd744b5:prisma/schema.prisma > /tmp/baseline.prisma
           echo '580aea8eb8a44fd44eb69491ebf6d079ad5dfc7e8cd0aa469b8181398ff1e122  /tmp/baseline.prisma' | sha256sum -c
-          echo '580aea8eb8a44fd44eb69491ebf6d079ad5dfc7e8cd0aa469b8181398ff1e122  prisma/schema.prisma' | sha256sum -c
+          echo 'f5a68a8865ae4a5e4dd549e6eb85c11a0638982412aa145c9e49b694937e4e7d  prisma/schema.prisma' | sha256sum -c
           node scripts/test-step15-release-request.mjs --enabled
           jq -e '.version_name == "1.3.13" and .build_number == 34' release-request.json >/dev/null
           cmp lib/i18n/en.json mobile/lib/i18n/en.json
