@@ -22,6 +22,7 @@ jobs:
         id: source
         run: |
           set -euo pipefail
+          repo=https://api.github.com/repos/hsdarestani/aymantraining
           pull="$(curl -fsS --retry 3 "$repo/pulls/56")"
           jq -e '.merged and .base.ref=="main" and .merge_commit_sha=="99126e2b17f915d43014c05e63f3df0e14ee22df" and .head.sha=="b63761227db29f738aeaf744c3802d4cdd1a772c"' <<< "$pull" >/dev/null
           sha="99126e2b17f915d43014c05e63f3df0e14ee22df"
