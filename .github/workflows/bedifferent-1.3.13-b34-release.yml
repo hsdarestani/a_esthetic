@@ -350,11 +350,39 @@ jobs:
               echo BD34_SCHEMA_ALREADY_CURRENT
             else
               test "$?" -eq 2
-              no_drift prisma/baseline.prisma before.log
+              cat "$BACKUP/already.log"
+              # A prior attempt may have committed the additive SQL before the app-role drift check.
+              # Check the privileged catalog, never infer table existence from the app's visibility.
               phase=additive-migration
-              runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -1 -d bedifferent_temp -f - < b34.sql
+              tables="$(runuser -u postgres -- psql -XAt -v ON_ERROR_STOP=1 -d bedifferent_temp -c "SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p') AND c.relname IN ('ProfilePhoto','DailyRecoveryCompletion') AND n.nspname NOT LIKE 'pg_%' AND n.nspname <> 'information_schema'")"
+              case "$tables" in
+                0) no_drift prisma/baseline.prisma before.log
+                   runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -1 -d bedifferent_temp -f - < b34.sql ;;
+                2) test "$(runuser -u postgres -- psql -XAt -v ON_ERROR_STOP=1 -d bedifferent_temp -c "SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relname IN ('ProfilePhoto','DailyRecoveryCompletion')")" = 2
+                   echo BD34_ADDITIVE_TABLES_ALREADY_EXIST ;;
+                *) echo BD34_PARTIAL_SCHEMA_REFUSING_MIGRATION; false ;;
+              esac
             fi
-            no_drift prisma/schema.prisma after.log
+            phase=additive-table-privileges
+            # The migration runs as postgres, whereas the app's Prisma client uses its own role.
+            # Grant only CRUD on the two newly reviewed tables to the existing database role;
+            # require equivalent rights on the established DailyCheck table first.
+            app_role="$(as_app -e 'process.stdout.write(decodeURIComponent(new URL(process.env.DATABASE_URL).username))')"
+            test -n "$app_role"
+            runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -1 -d bedifferent_temp -v app_role="$app_role" <<'SQL'
+            SELECT format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."ProfilePhoto", public."DailyRecoveryCompletion" TO %I', :'app_role')
+            WHERE has_table_privilege(:'app_role', 'public."DailyCheck"', 'SELECT')
+              AND has_table_privilege(:'app_role', 'public."DailyCheck"', 'INSERT')
+              AND has_table_privilege(:'app_role', 'public."DailyCheck"', 'UPDATE')
+              AND has_table_privilege(:'app_role', 'public."DailyCheck"', 'DELETE')
+            \gexec
+            SQL
+            phase=verify-post-migration-schema
+            if ! no_drift prisma/schema.prisma after.log; then
+              cat "$BACKUP/after.log"
+              echo BD34_SCHEMA_DRIFT_REMAINS
+              false
+            fi
             echo BD34_SCHEMA_VERIFIED
             phase=authenticated-preflight
             unit=bedifferent-b34-acceptance-$$
