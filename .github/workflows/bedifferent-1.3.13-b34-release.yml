@@ -99,9 +99,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${{ needs.gate.outputs.sha }}"
-          git diff --exit-code 01508ef187ed0a2c8ef492ddc6cd9008a27a31ff HEAD -- prisma ':!prisma/schema.prisma'
-          git show 01508ef187ed0a2c8ef492ddc6cd9008a27a31ff:prisma/schema.prisma > /tmp/baseline.prisma
-          echo 'e55b93a79e3cc5847e58c7964f05a036b522d09135b416c7d0e7db6d3f7daedb  /tmp/baseline.prisma' | sha256sum -c
+          git diff --exit-code 384070cd6d90cb961bd1c18eb59841b41fd744b5 HEAD -- prisma ':!prisma/schema.prisma'
+          git show 384070cd6d90cb961bd1c18eb59841b41fd744b5:prisma/schema.prisma > /tmp/baseline.prisma
+          echo '580aea8eb8a44fd44eb69491ebf6d079ad5dfc7e8cd0aa469b8181398ff1e122  /tmp/baseline.prisma' | sha256sum -c
           echo '580aea8eb8a44fd44eb69491ebf6d079ad5dfc7e8cd0aa469b8181398ff1e122  prisma/schema.prisma' | sha256sum -c
           node scripts/test-step15-release-request.mjs --enabled
           jq -e '.version_name == "1.3.13" and .build_number == 34' release-request.json >/dev/null
@@ -117,9 +117,22 @@ jobs:
           cat > /tmp/b34.sql <<'SQL'
           SET LOCAL lock_timeout='5s';
           SET LOCAL statement_timeout='60s';
-          ALTER TABLE public."MediaAsset" ADD COLUMN "captureOrientation" TEXT, ADD COLUMN "coachVisible" BOOLEAN NOT NULL DEFAULT false;
-          ALTER TABLE public."VideoFeedback" ADD COLUMN "workoutId" TEXT;
-          ALTER TABLE public."VideoFeedback" ADD CONSTRAINT "VideoFeedback_workoutId_fkey" FOREIGN KEY ("workoutId") REFERENCES public."Workout"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+          CREATE TABLE "ProfilePhoto" (
+              "userId" TEXT NOT NULL,
+              "encryptedBytes" BYTEA NOT NULL,
+              "updatedAt" TIMESTAMP(3) NOT NULL,
+              CONSTRAINT "ProfilePhoto_pkey" PRIMARY KEY ("userId")
+          );
+          CREATE TABLE "DailyRecoveryCompletion" (
+              "userId" TEXT NOT NULL,
+              "date" DATE NOT NULL,
+              "completedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              CONSTRAINT "DailyRecoveryCompletion_pkey" PRIMARY KEY ("userId", "date")
+          );
+          ALTER TABLE "ProfilePhoto" ADD CONSTRAINT "ProfilePhoto_userId_fkey"
+              FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+          ALTER TABLE "DailyRecoveryCompletion" ADD CONSTRAINT "DailyRecoveryCompletion_userId_fkey"
+              FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
           SQL
           psql -X -v ON_ERROR_STOP=1 -1 "${DATABASE_URL%%\?*}" -f /tmp/b34.sql
           npx prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code
