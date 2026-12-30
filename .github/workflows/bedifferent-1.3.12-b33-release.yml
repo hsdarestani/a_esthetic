@@ -14,7 +14,7 @@ jobs:
   gate:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 82
+    timeout-minutes: 125
     outputs:
       sha: ${{ steps.source.outputs.sha }}
     steps:
@@ -43,7 +43,7 @@ jobs:
             "Native App Check"
             "BE DIFFERENT Step 15 Native Store Candidates"
           )
-          for attempt in $(seq 1 44); do
+          for attempt in $(seq 1 250); do
             runs="$(curl -fsS --retry 2 --max-time 30 "$repo/actions/runs?head_sha=$sha&per_page=100")"
             done_count=0
             for check in "${required[@]}"; do
@@ -59,7 +59,7 @@ jobs:
               echo "sha=$sha" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            sleep 90
+            sleep 30
           done
           echo 'Exact-source release gates did not pass.'; exit 1
   build:
